@@ -15,7 +15,7 @@ type Row = { key: string; name: string; sub?: string; href: string; buckets: Rec
 export default async function ReceivablesPage({ searchParams }: { searchParams: Promise<{ min?: string; view?: string }> }) {
   const user = await requirePermission("payments.manage");
   const oid = user.organizationId;
-  const { min = "30", view = "client" } = await searchParams;
+  const { min = "30", view = "candidate" } = await searchParams;
   const byCandidate = view === "candidate";
   const minDays = Math.max(0, parseInt(min, 10) || 0);
   const today = todayUtc();
@@ -99,8 +99,8 @@ export default async function ReceivablesPage({ searchParams }: { searchParams: 
       <Tabs
         active={view}
         tabs={[
-          { key: "client", label: "By client", href: `/receivables?view=client&min=${minDays}` },
           { key: "candidate", label: "By candidate", href: `/receivables?view=candidate&min=${minDays}` },
+          { key: "client", label: "By client", href: `/receivables?view=client&min=${minDays}` },
         ]}
       />
 

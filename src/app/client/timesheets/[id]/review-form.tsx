@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useRef } from "react";
+import { useActionState, useRef, useState } from "react";
 import { Alert, Card, CardHeader } from "@/components/ui";
 import { SubmitButton } from "@/components/ui/client";
 import { clientReviewAction, type ClientState } from "../../actions";
@@ -8,7 +8,8 @@ import { clientReviewAction, type ClientState } from "../../actions";
 export function ClientReviewForm({ id }: { id: string }) {
   const [state, action] = useActionState<ClientState, FormData>(clientReviewAction, undefined);
   const decisionRef = useRef<HTMLInputElement>(null);
-  const setDecision = (v: string) => { if (decisionRef.current) decisionRef.current.value = v; };
+  const [clickedDecision, setClickedDecision] = useState<string | null>(null);
+  const setDecision = (v: string) => { if (decisionRef.current) decisionRef.current.value = v; setClickedDecision(v); };
   if (state?.ok) {
     return (
       <Card className="mb-6 border-emerald-200">
@@ -25,8 +26,8 @@ export function ClientReviewForm({ id }: { id: string }) {
         {state?.error && <Alert tone="error">{state.error}</Alert>}
         <textarea name="reviewNote" placeholder="Comment (required if rejecting)" className="control min-h-16" />
         <div className="flex flex-wrap gap-2">
-          <SubmitButton onClick={() => setDecision("approve")} variant="success" pendingText="Approving…">Approve hours</SubmitButton>
-          <SubmitButton onClick={() => setDecision("reject")} variant="danger" pendingText="Rejecting…">Reject</SubmitButton>
+          <SubmitButton active={clickedDecision === "approve"} onClick={() => setDecision("approve")} variant="success" pendingText="Approving…">Approve hours</SubmitButton>
+          <SubmitButton active={clickedDecision === "reject"} onClick={() => setDecision("reject")} variant="danger" pendingText="Rejecting…">Reject</SubmitButton>
         </div>
       </form>
     </Card>

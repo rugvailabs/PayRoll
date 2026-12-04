@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useRef } from "react";
+import { useActionState, useRef, useState } from "react";
 import { Alert, Card, CardHeader } from "@/components/ui";
 import { SubmitButton } from "@/components/ui/client";
 import { reviewTimesheetAction, type TsState } from "./actions";
@@ -8,7 +8,8 @@ import { reviewTimesheetAction, type TsState } from "./actions";
 export function ReviewPanel({ id, status, locked }: { id: string; status: string; locked: boolean }) {
   const [state, action] = useActionState<TsState, FormData>(reviewTimesheetAction, undefined);
   const decisionRef = useRef<HTMLInputElement>(null);
-  const setDecision = (v: string) => { if (decisionRef.current) decisionRef.current.value = v; };
+  const [clickedDecision, setClickedDecision] = useState<string | null>(null);
+  const setDecision = (v: string) => { if (decisionRef.current) decisionRef.current.value = v; setClickedDecision(v); };
   return (
     <Card className="mb-6 border-brand-200">
       <CardHeader title="Review" subtitle={status === "SUBMITTED" ? "Check the hours against the attached client-approved sheet." : undefined} />
@@ -21,8 +22,8 @@ export function ReviewPanel({ id, status, locked }: { id: string; status: string
           <>
             <textarea name="reviewNote" placeholder="Note to employee (required when rejecting)" className="control min-h-16" />
             <div className="flex flex-wrap gap-2">
-              <SubmitButton onClick={() => setDecision("approve")} variant="success" pendingText="Approving…">Approve</SubmitButton>
-              <SubmitButton onClick={() => setDecision("reject")} variant="danger" pendingText="Rejecting…">Reject</SubmitButton>
+              <SubmitButton active={clickedDecision === "approve"} onClick={() => setDecision("approve")} variant="success" pendingText="Approving…">Approve</SubmitButton>
+              <SubmitButton active={clickedDecision === "reject"} onClick={() => setDecision("reject")} variant="danger" pendingText="Rejecting…">Reject</SubmitButton>
             </div>
           </>
         )}

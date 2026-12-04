@@ -40,7 +40,8 @@ export function TimesheetEditor({
   const [upState, upAction] = useActionState<TsState, FormData>(uploadAttachmentAction, undefined);
   const [values, setValues] = useState(() => Object.fromEntries(days.map((d) => [d.key, { reg: d.reg, ot: d.ot }])));
   const intentRef = useRef<HTMLInputElement>(null);
-  const setIntent = (v: string) => { if (intentRef.current) intentRef.current.value = v; };
+  const [clickedIntent, setClickedIntent] = useState<string | null>(null);
+  const setIntent = (v: string) => { if (intentRef.current) intentRef.current.value = v; setClickedIntent(v); };
 
   const totals = useMemo(() => {
     let reg = 0, ot = 0;
@@ -142,11 +143,11 @@ export function TimesheetEditor({
           </div>
           {editable && (
             <div className="flex flex-wrap justify-end gap-2 rounded-b-xl border-t border-slate-100 bg-slate-50 px-5 py-4">
-              <SubmitButton onClick={() => setIntent("save")} variant="warning">Save draft</SubmitButton>
+              <SubmitButton active={clickedIntent === "save"} onClick={() => setIntent("save")} variant="warning">Save draft</SubmitButton>
               {canApprove ? (
-                <SubmitButton onClick={() => setIntent("approve")} variant="success" pendingText="Approving…">Save &amp; approve</SubmitButton>
+                <SubmitButton active={clickedIntent === "approve"} onClick={() => setIntent("approve")} variant="success" pendingText="Approving…">Save &amp; approve</SubmitButton>
               ) : (
-                <SubmitButton onClick={() => setIntent("submit")} variant="success" pendingText="Submitting…">Submit for approval</SubmitButton>
+                <SubmitButton active={clickedIntent === "submit"} onClick={() => setIntent("submit")} variant="success" pendingText="Submitting…">Submit for approval</SubmitButton>
               )}
             </div>
           )}
