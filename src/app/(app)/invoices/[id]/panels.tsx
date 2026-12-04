@@ -54,10 +54,10 @@ export function PaymentForm({ invoiceId, balance, today }: { invoiceId: string; 
         <SelectField label="Method" name="method" options={PAYMENT_METHODS} placeholder={false} defaultValue="ACH" error={fe.method} />
         <TextField label="Reference / check #" name="reference" />
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" name="sendReceipt" defaultChecked className="h-4 w-4 accent-brand-600" />
+          <input type="checkbox" name="sendReceipt" className="h-4 w-4 accent-brand-600" />
           Email a payment receipt to the client
         </label>
-        <SubmitButton variant="success" className="w-full" pendingText="Recording…">Record payment</SubmitButton>
+        <SubmitButton variant="success" className="w-full" pendingText="Recording…" confirm="Record this payment?">Record payment</SubmitButton>
       </form>
     </Card>
   );
