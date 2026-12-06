@@ -55,6 +55,36 @@ export async function sendInvite(userId: string) {
   });
 }
 
+const RESET_HOURS = 24;
+
+/** Creates a fresh reset token for the user and emails a "reset your password" link. */
+export async function sendPasswordReset(userId: string) {
+  const user = await db.user.findUniqueOrThrow({ where: { id: userId }, include: { organization: true } });
+  const token = crypto.randomBytes(32).toString("hex");
+  await db.user.update({
+    where: { id: userId },
+    data: { inviteToken: token, inviteExpires: new Date(Date.now() + RESET_HOURS * 3600000) },
+  });
+  const url = `${process.env.APP_URL}/set-password?token=${token}`;
+  const org = user.organization;
+  const html = emailLayout(
+    org.name,
+    "Reset your password",
+    `<p>Hello ${esc(user.name)},</p>
+     <p>We received a request to reset the password for your <b>${esc(org.name)}</b> account (${esc(user.email)}).</p>
+     <p>Click the button below to choose a new password. This link expires in ${RESET_HOURS} hours. If you didn&#39;t request this, you can safely ignore this email.</p>`,
+    { label: "Reset password", url },
+  );
+  return sendEmail({
+    organizationId: org.id,
+    to: user.email,
+    subject: `Reset your ${org.name} password`,
+    html,
+    type: "PASSWORD_RESET",
+    relatedId: user.id,
+  });
+}
+
 /**
  * Sets a new temporary password (must be changed on first login).
  * Returns the plain password so the admin can share it manually; optionally emails it.

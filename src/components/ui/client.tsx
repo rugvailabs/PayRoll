@@ -2,7 +2,47 @@
 
 import { useFormStatus } from "react-dom";
 import { useState, type ComponentProps } from "react";
-import { buttonClass, cn } from "./index";
+import { Eye, EyeOff } from "lucide-react";
+import { buttonClass, cn, Field } from "./index";
+
+type FieldBase = { label: string; name: string; required?: boolean; error?: string; hint?: string; className?: string };
+
+/** A password input with a show/hide toggle. */
+export function PasswordField({
+  label,
+  name,
+  required,
+  error,
+  hint,
+  className,
+  ...props
+}: FieldBase & Omit<ComponentProps<"input">, "name" | "type">) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <Field label={label} htmlFor={name} required={required} error={error} hint={hint} className={className}>
+      <div className="relative">
+        <input
+          id={name}
+          name={name}
+          type={visible ? "text" : "password"}
+          required={required}
+          aria-invalid={!!error}
+          className="control pr-10"
+          {...props}
+        />
+        <button
+          type="button"
+          onClick={() => setVisible((v) => !v)}
+          tabIndex={-1}
+          className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-slate-400 hover:text-slate-600"
+          aria-label={visible ? "Hide password" : "Show password"}
+        >
+          {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+        </button>
+      </div>
+    </Field>
+  );
+}
 
 export function SubmitButton({
   children,

@@ -46,7 +46,8 @@ export const sessionCookieOptions = {
   maxAge: MAX_AGE_SECONDS,
 };
 
-/** Where each kind of user lands after signing in. */
+/** Where each kind of user lands after signing in. Employees land on their profile first, so they can
+ * check their details are correct before heading to the dashboard. */
 export function homeFor(role: Role) {
-  return role === "CLIENT" ? "/client" : role === "EMPLOYEE" ? "/my" : "/dashboard";
+  return role === "CLIENT" ? "/client" : role === "EMPLOYEE" ? "/my/profile" : "/dashboard";
 }

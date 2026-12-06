@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useActionState, useState } from "react";
 import { Alert, TextField } from "@/components/ui";
-import { SubmitButton } from "@/components/ui/client";
+import { PasswordField, SubmitButton } from "@/components/ui/client";
 import {
   changePasswordAction,
   loginAction,
+  requestPasswordResetAction,
   setPasswordAction,
   signupAction,
   type FormState,
@@ -49,7 +50,14 @@ export function LoginForm({ next, initialPortal, inactive }: { next?: string; in
         <input type="hidden" name="next" value={next ?? ""} />
         <input type="hidden" name="portal" value={portal} />
         <TextField label="Email" name="email" type="email" autoComplete="email" required autoFocus />
-        <TextField label="Password" name="password" type="password" autoComplete="current-password" required />
+        <div>
+          <PasswordField label="Password" name="password" autoComplete="current-password" required />
+          <p className="mt-1.5 text-right">
+            <Link href={`/forgot-password?portal=${portal}`} className="text-xs font-medium text-brand-600 hover:underline">
+              Forgot password?
+            </Link>
+          </p>
+        </div>
         <TextField
           label="Company code"
           name="company"
@@ -84,10 +92,9 @@ export function SignupForm() {
       <TextField label="Company name" name="orgName" required error={fe.orgName} autoFocus />
       <TextField label="Your full name" name="name" required error={fe.name} />
       <TextField label="Work email" name="email" type="email" required error={fe.email} />
-      <TextField
+      <PasswordField
         label="Password"
         name="password"
-        type="password"
         required
         error={fe.password}
         hint="At least 8 characters with letters and numbers."
@@ -112,9 +119,9 @@ export function SetPasswordForm({ token }: { token: string }) {
     <form action={action} className="space-y-4">
       {state?.error && <Alert tone="error">{state.error}</Alert>}
       <input type="hidden" name="token" value={token} />
-      <TextField label="New password" name="password" type="password" required error={fe.password} autoFocus
+      <PasswordField label="New password" name="password" required error={fe.password} autoFocus
         hint="At least 8 characters with letters and numbers." />
-      <TextField label="Confirm password" name="confirm" type="password" required error={fe.confirm} />
+      <PasswordField label="Confirm password" name="confirm" required error={fe.confirm} />
       <SubmitButton className="w-full" size="lg">Set password &amp; sign in</SubmitButton>
     </form>
   );
@@ -126,11 +133,53 @@ export function ChangePasswordForm() {
   return (
     <form action={action} className="space-y-4">
       {state?.error && <Alert tone="error">{state.error}</Alert>}
-      <TextField label="Current / temporary password" name="current" type="password" required error={fe.current} autoFocus />
-      <TextField label="New password" name="password" type="password" required error={fe.password}
+      <PasswordField label="Current / temporary password" name="current" required error={fe.current} autoFocus />
+      <PasswordField label="New password" name="password" required error={fe.password}
         hint="At least 8 characters with letters and numbers." />
-      <TextField label="Confirm new password" name="confirm" type="password" required error={fe.confirm} />
+      <PasswordField label="Confirm new password" name="confirm" required error={fe.confirm} />
       <SubmitButton className="w-full" size="lg">Update password</SubmitButton>
     </form>
+  );
+}
+
+export function ForgotPasswordForm({ portal }: { portal?: string }) {
+  const [state, action] = useActionState<FormState, FormData>(requestPasswordResetAction, undefined);
+  const fe = state?.fieldErrors ?? {};
+  const backHref = portal ? `/login?portal=${portal}` : "/login";
+
+  if (state?.ok) {
+    return (
+      <>
+        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Check your email</h1>
+        <div className="mt-6">
+          <Alert tone="success">{state.ok}</Alert>
+        </div>
+        <p className="mt-6 text-center text-sm text-slate-500">
+          <Link href={backHref} className="font-medium text-brand-600 hover:underline">Back to sign in</Link>
+        </p>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Reset your password</h1>
+      <p className="mb-7 mt-1.5 text-sm text-slate-500">Enter your account email and we&apos;ll send you a link to reset it.</p>
+      <form action={action} className="space-y-4">
+        {state?.error && <Alert tone="error">{state.error}</Alert>}
+        <TextField label="Email" name="email" type="email" autoComplete="email" required autoFocus />
+        <TextField
+          label="Company code"
+          name="company"
+          placeholder="Optional"
+          hint="Only needed if your email is used by more than one company."
+          error={fe.company}
+        />
+        <SubmitButton className="w-full" size="lg" pendingText="Sending…">Send reset link</SubmitButton>
+        <p className="text-center text-sm text-slate-500">
+          <Link href={backHref} className="font-medium text-brand-600 hover:underline">Back to sign in</Link>
+        </p>
+      </form>
+    </>
   );
 }

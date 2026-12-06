@@ -3,7 +3,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { hashPassword, validatePassword, verifyPassword } from "@/lib/accounts";
+import { hashPassword, sendPasswordReset, validatePassword, verifyPassword } from "@/lib/accounts";
 import { homeFor, SESSION_COOKIE, sessionCookieOptions, signSession, type Role } from "@/lib/session";
 import { getSession } from "@/lib/auth";
 import { audit } from "@/lib/notify";
@@ -58,7 +58,7 @@ export async function loginAction(_: FormState, formData: FormData): Promise<For
   await audit(user.organizationId, user.id, "LOGIN", "User", user.id, portal);
   if (user.mustChangePassword) redirect("/change-password");
   const next = str(formData.get("next"));
-  redirect(next && safeNext(next) !== "/dashboard" ? safeNext(next) : portal === "employee" ? "/my" : homeFor(user.role as Role));
+  redirect(next && safeNext(next) !== "/dashboard" ? safeNext(next) : homeFor(user.role as Role));
 }
 
 function slugify(s: string) {
@@ -107,6 +107,26 @@ export async function signupAction(_: FormState, formData: FormData): Promise<Fo
   await startSession(user);
   await audit(user.organizationId, user.id, "SIGNUP", "Organization", user.organizationId);
   redirect("/billing?welcome=1");
+}
+
+export async function requestPasswordResetAction(_: FormState, formData: FormData): Promise<FormState> {
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const company = str(formData.get("company"))?.toLowerCase();
+  if (!email) return { error: "Enter your email address." };
+
+  const candidates = await db.user.findMany({
+    where: { email, isActive: true, passwordHash: { not: null }, ...(company ? { organization: { slug: company } } : {}) },
+  });
+  if (candidates.length > 1) {
+    return { error: "This email belongs to more than one company. Enter your company code.", fieldErrors: { company: "Required" } };
+  }
+  if (candidates.length === 1) {
+    const user = candidates[0];
+    await sendPasswordReset(user.id);
+    await audit(user.organizationId, user.id, "PASSWORD_RESET_REQUESTED", "User", user.id);
+  }
+  // Same message whether or not an account exists, so we don't reveal which emails are registered.
+  return { ok: "If an account exists for that email, we've sent a link to reset your password." };
 }
 
 export async function setPasswordAction(_: FormState, formData: FormData): Promise<FormState> {

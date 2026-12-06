@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { homeFor, SESSION_COOKIE, verifySession } from "@/lib/session";
 
-const PUBLIC_PATHS = ["/login", "/signup", "/set-password", "/api/cron", "/api/logout", "/api/billing"];
+const PUBLIC_PATHS = ["/login", "/signup", "/forgot-password", "/set-password", "/api/cron", "/api/logout", "/api/billing"];
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
@@ -14,7 +14,7 @@ export async function middleware(req: NextRequest) {
     url.search = pathname === "/" ? "" : `?next=${encodeURIComponent(pathname)}`;
     return NextResponse.redirect(url);
   }
-  if (session && (pathname === "/login" || pathname === "/signup")) {
+  if (session && (pathname === "/login" || pathname === "/signup" || pathname === "/forgot-password")) {
     return NextResponse.redirect(new URL(homeFor(session.role), req.url));
   }
   return NextResponse.next();
