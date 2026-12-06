@@ -55,7 +55,12 @@ export default async function EmployeeDashboard() {
       <PageHeader
         title={`Hi ${user.employee.firstName}`}
         subtitle={`${user.organization.name} · Employee ID ${user.employee.employeeCode}`}
-        actions={<LinkButton href="/my/timesheets/new">+ Submit timesheet</LinkButton>}
+        actions={
+          <>
+            <LinkButton href="/my/profile" variant="secondary">My profile</LinkButton>
+            <LinkButton href="/my/timesheets/new">+ Submit timesheet</LinkButton>
+          </>
+        }
       />
 
       {lastDue.length > 0 && (

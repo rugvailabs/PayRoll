@@ -29,6 +29,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       title: "My work",
       items: [
         ...(user.role === "EMPLOYEE" ? [{ href: "/my", label: "My Dashboard", icon: "dashboard" as const }] : []),
+        { href: "/my/profile", label: "My Profile", icon: "profile" },
         { href: "/my/timesheets", label: "My Timesheets", icon: "timesheets" },
         { href: "/my/payslips", label: "My Pay Statements", icon: "payslips" },
       ],
