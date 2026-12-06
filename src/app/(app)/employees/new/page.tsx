@@ -13,7 +13,7 @@ export default async function NewEmployeePage() {
     <>
       <PageHeader
         title="Add employee"
-        subtitle="Create the employee profile, optionally assign them to a client, and send their portal login."
+        subtitle="Create the employee profile, assign them to a client, and send their portal login."
         back={{ href: "/employees", label: "Employees" }}
       />
       <EmployeeForm mode="create" {...opts} />

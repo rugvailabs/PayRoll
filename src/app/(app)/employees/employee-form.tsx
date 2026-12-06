@@ -37,7 +37,7 @@ export function EmployeeForm({
   const fe = state?.fieldErrors ?? {};
   const [createLogin, setCreateLogin] = useState(true);
   const [assignClient, setAssignClient] = useState("");
-  const d = (k: string) => defaults[k] ?? "";
+  const d = (k: string) => state?.values?.[k] ?? defaults[k] ?? "";
 
   if (state?.createdId) {
     return (
@@ -148,7 +148,7 @@ export function EmployeeForm({
         {mode === "create" && (
           <FormSection
             title="Assign to client"
-            description="Optional. Place this employee at a client now with bill and pay rates. You can also do this later from Placements."
+            description="Required. Place this employee at a client with bill and pay rates."
           >
             {clients.length === 0 ? (
               <div className="sm:col-span-2 xl:col-span-3">
@@ -158,19 +158,23 @@ export function EmployeeForm({
               </div>
             ) : (
               <>
-                <SelectField label="Client" name="placementClientId" options={clients} placeholder="Do not assign now"
+                <SelectField label="Client" name="placementClientId" required options={clients} placeholder="Select a client"
                   value={assignClient} onChange={(e) => setAssignClient(e.target.value)} error={fe.placementClientId} />
                 {assignClient && (
                   <>
-                    <TextField label="Start date" name="placementStart" type="date" required error={fe.placementStart} />
+                    <TextField label="Start date" name="placementStart" type="date" required defaultValue={d("placementStart")} error={fe.placementStart} />
                     <SelectField label="Timesheet frequency" name="placementFrequency" options={FREQUENCIES} placeholder={false}
-                      defaultValue={clients.find((c) => c.value === assignClient)?.frequency} />
-                    <TextField label="Bill rate / hr (client pays)" name="placementBillRate" inputMode="decimal" required placeholder="0.00" error={fe.placementBillRate} />
-                    <TextField label="Pay rate / hr (employee gets)" name="placementPayRate" inputMode="decimal" required placeholder="0.00" error={fe.placementPayRate} />
-                    <TextField label="Project name" name="placementProject" />
-                    <TextField label="OT bill rate / hr" name="placementOtBillRate" inputMode="decimal" placeholder="0.00" error={fe.placementOtBillRate} />
-                    <TextField label="OT pay rate / hr" name="placementOtPayRate" inputMode="decimal" placeholder="0.00" error={fe.placementOtPayRate} />
-                    <TextField label="PO number" name="placementPo" />
+                      defaultValue={d("placementFrequency") || clients.find((c) => c.value === assignClient)?.frequency} />
+                    <TextField label="Bill rate / hr (client pays)" name="placementBillRate" inputMode="decimal" required placeholder="0.00"
+                      defaultValue={d("placementBillRate")} error={fe.placementBillRate} />
+                    <TextField label="Pay rate / hr (employee gets)" name="placementPayRate" inputMode="decimal" required placeholder="0.00"
+                      defaultValue={d("placementPayRate")} error={fe.placementPayRate} />
+                    <TextField label="Project name" name="placementProject" defaultValue={d("placementProject")} />
+                    <TextField label="OT bill rate / hr" name="placementOtBillRate" inputMode="decimal" placeholder="0.00"
+                      defaultValue={d("placementOtBillRate")} error={fe.placementOtBillRate} />
+                    <TextField label="OT pay rate / hr" name="placementOtPayRate" inputMode="decimal" placeholder="0.00"
+                      defaultValue={d("placementOtPayRate")} error={fe.placementOtPayRate} />
+                    <TextField label="PO number" name="placementPo" defaultValue={d("placementPo")} />
                   </>
                 )}
               </>
@@ -190,7 +194,7 @@ export function EmployeeForm({
             </label>
             {createLogin && (
               <>
-                <SelectField label="System role" name="role" options={USER_ROLES} placeholder={false} defaultValue="EMPLOYEE" error={fe.role} />
+                <SelectField label="System role" name="role" options={USER_ROLES} placeholder={false} defaultValue={d("role") || "EMPLOYEE"} error={fe.role} />
                 <Field label="How to deliver credentials" className="sm:col-span-1 xl:col-span-2">
                   <div className="space-y-2 text-sm">
                     {[
@@ -199,7 +203,7 @@ export function EmployeeForm({
                       ["TEMP_MANUAL", "Don’t email. Show me a temporary password to share manually", ""],
                     ].map(([v, l, h]) => (
                       <label key={v} className="flex items-start gap-2">
-                        <input type="radio" name="credentialMode" value={v} defaultChecked={v === "INVITE"} className="mt-0.5 accent-brand-600" />
+                        <input type="radio" name="credentialMode" value={v} defaultChecked={(d("credentialMode") || "INVITE") === v} className="mt-0.5 accent-brand-600" />
                         <span>
                           {l}
                           {h && <span className="ml-1.5 text-xs text-slate-500">{h}</span>}

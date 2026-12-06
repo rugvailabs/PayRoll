@@ -10,10 +10,25 @@ import { syncSeats } from "@/lib/billing";
 import { parseDate, parseMoney, str } from "@/lib/format";
 
 export type EmployeeFormState =
-  | { error?: string; fieldErrors?: Record<string, string>; tempPassword?: string; ok?: string; createdId?: string }
+  | {
+      error?: string;
+      fieldErrors?: Record<string, string>;
+      tempPassword?: string;
+      ok?: string;
+      createdId?: string;
+      values?: Record<string, string>;
+    }
   | undefined;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** React resets uncontrolled form fields to their defaultValue after an action runs; echo back what was
+ * submitted so a validation error doesn't wipe out everything the user typed. */
+function formValues(fd: FormData): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const [k, v] of fd.entries()) if (typeof v === "string") values[k] = v;
+  return values;
+}
 
 async function nextEmployeeCode(organizationId: string) {
   const count = await db.employee.count({ where: { organizationId } });
@@ -115,13 +130,15 @@ export async function createEmployeeAction(_: EmployeeFormState, fd: FormData): 
   if (createLogin && (await db.user.findFirst({ where: { organizationId: oid, email: data.email } })))
     fe.email = "A login with this email already exists";
 
-  // Optional initial placement
+  // Required initial placement
   const placeClientId = str(fd.get("placementClientId"));
   let placement: null | {
     clientId: string; startDate: Date; billRate: number; payRate: number; otBillRate: number; otPayRate: number;
     timesheetFrequency: string; projectName: string | null; poNumber: string | null;
   } = null;
-  if (placeClientId) {
+  if (!placeClientId) {
+    fe.placementClientId = "Choose a client";
+  } else {
     const client = await db.client.findFirst({ where: { id: placeClientId, organizationId: oid } });
     const startDate = parseDate(fd.get("placementStart")) ?? data.dateOfJoining;
     const billRate = parseMoney(fd.get("placementBillRate"));
@@ -144,8 +161,9 @@ export async function createEmployeeAction(_: EmployeeFormState, fd: FormData): 
     }
   }
 
-  if (!(await checkRefs(oid, data))) return { error: "Invalid selection. Please reload the page and try again." };
-  if (Object.keys(fe).length) return { fieldErrors: fe, error: "Please fix the highlighted fields." };
+  if (!(await checkRefs(oid, data)))
+    return { error: "Invalid selection. Please reload the page and try again.", values: formValues(fd) };
+  if (Object.keys(fe).length) return { fieldErrors: fe, error: "Please fix the highlighted fields.", values: formValues(fd) };
 
   employeeCode = employeeCode ?? (await nextEmployeeCode(oid));
   const employee = await db.$transaction(async (tx) => {
@@ -207,8 +225,9 @@ export async function updateEmployeeAction(_: EmployeeFormState, fd: FormData): 
   if (existing.userId && data.email !== existing.email &&
       (await db.user.findFirst({ where: { organizationId: oid, email: data.email, NOT: { id: existing.userId } } })))
     fe.email = "A login with this email already exists";
-  if (!(await checkRefs(oid, data))) return { error: "Invalid selection. Please reload the page and try again." };
-  if (Object.keys(fe).length) return { fieldErrors: fe, error: "Please fix the highlighted fields." };
+  if (!(await checkRefs(oid, data)))
+    return { error: "Invalid selection. Please reload the page and try again.", values: formValues(fd) };
+  if (Object.keys(fe).length) return { fieldErrors: fe, error: "Please fix the highlighted fields.", values: formValues(fd) };
 
   await db.$transaction(async (tx) => {
     await tx.employee.update({
