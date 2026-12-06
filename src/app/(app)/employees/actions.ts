@@ -326,3 +326,35 @@ export async function manageLoginAction(_: EmployeeFormState, fd: FormData): Pro
   }
   return { error: "Unknown action." };
 }
+
+/** Permanently removes an employee. Only allowed once their login is disabled (or never existed)
+ * and they have no placement, timesheet or payroll history — otherwise terminate them instead so
+ * that history stays intact. */
+export async function deleteEmployeeAction(_: EmployeeFormState, fd: FormData): Promise<EmployeeFormState> {
+  const admin = await requirePermission("employees.manage");
+  const oid = admin.organizationId;
+  const id = String(fd.get("id"));
+  const emp = await db.employee.findFirst({
+    where: { id, organizationId: oid },
+    include: {
+      user: { select: { id: true, isActive: true } },
+      _count: { select: { placements: true, timesheets: true, payslips: true } },
+    },
+  });
+  if (!emp) return { error: "Employee not found." };
+  if (emp.user?.id === admin.id) return { error: "You cannot remove your own employee record." };
+  if (emp.user?.isActive) return { error: "Disable the employee's login before removing them." };
+  const { placements, timesheets, payslips } = emp._count;
+  if (placements || timesheets || payslips) {
+    return { error: "This employee has placement, timesheet or payroll history and can't be removed. Set their status to Terminated instead." };
+  }
+
+  await db.$transaction(async (tx) => {
+    await tx.employee.delete({ where: { id } });
+    if (emp.user) await tx.user.delete({ where: { id: emp.user.id } });
+  });
+  await audit(oid, admin.id, "DELETE", "Employee", id, `${emp.firstName} ${emp.lastName}`);
+  await syncSeats(oid);
+  revalidatePath("/employees");
+  redirect("/employees?removed=1");
+}

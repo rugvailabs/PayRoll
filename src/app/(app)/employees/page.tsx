@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Avatar, Badge, Card, EmptyState, LinkButton, PageHeader, Tabs } from "@/components/ui";
+import { Alert, Avatar, Badge, Card, EmptyState, LinkButton, PageHeader, Tabs } from "@/components/ui";
 import { can, requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formatDate, fullName } from "@/lib/format";
@@ -12,11 +12,11 @@ export const metadata: Metadata = { title: "Employees" };
 export default async function EmployeesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; status?: string; client?: string }>;
+  searchParams: Promise<{ q?: string; status?: string; client?: string; removed?: string }>;
 }) {
   const user = await requirePermission("employees.view");
   const oid = user.organizationId;
-  const { q = "", status = "ACTIVE", client = "" } = await searchParams;
+  const { q = "", status = "ACTIVE", client = "", removed } = await searchParams;
 
   const where: Prisma.EmployeeWhereInput = { organizationId: oid };
   if (status !== "ALL") where.status = status;
@@ -56,6 +56,7 @@ export default async function EmployeesPage({
         subtitle="All employees and consultants in your organization."
         actions={can(user.role, "employees.manage") && <LinkButton href="/employees/new">+ Add employee</LinkButton>}
       />
+      {removed && <div className="mb-4"><Alert tone="success">Employee removed.</Alert></div>}
       <Tabs
         active={status}
         tabs={[
