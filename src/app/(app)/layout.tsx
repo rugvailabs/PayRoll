@@ -31,7 +31,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         ...(user.role === "EMPLOYEE" ? [{ href: "/my", label: "My Dashboard", icon: "dashboard" as const }] : []),
         { href: "/my/profile", label: "My Profile", icon: "profile" },
         { href: "/my/timesheets", label: "My Timesheets", icon: "timesheets" },
-        { href: "/my/payslips", label: "My Pay Statements", icon: "payslips" },
       ],
     });
     quick.push([{ href: "/my/timesheets/new", label: "Submit Timesheet" }]);
@@ -48,7 +47,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const finance: NavGroup = { title: "Finance", items: [] };
   if (can(user.role, "invoices.manage")) finance.items.push({ href: "/invoices", label: "Invoices", icon: "invoices" });
   if (can(user.role, "payments.manage")) finance.items.push({ href: "/receivables", label: "Payments & Aging", icon: "receivables" });
-  if (can(user.role, "payroll.manage")) finance.items.push({ href: "/payroll", label: "Payroll", icon: "payroll" });
   if (finance.items.length) nav.push(finance);
 
   const system: NavGroup = { title: "System", items: [{ href: "/notifications", label: "Notifications", icon: "notifications", badge: unread }] };
@@ -67,7 +65,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const finQuick: QuickLink[] = [];
   if (can(user.role, "invoices.manage")) finQuick.push({ href: "/invoices/new", label: "Create Invoice" });
   if (can(user.role, "payments.manage")) finQuick.push({ href: "/receivables", label: "Record Payment" });
-  if (can(user.role, "payroll.manage")) finQuick.push({ href: "/payroll/new", label: "Run Payroll" });
   if (finQuick.length) quick.push(finQuick);
 
   return (

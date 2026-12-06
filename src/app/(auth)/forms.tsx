@@ -16,7 +16,6 @@ import {
 const PORTALS = [
   { key: "admin", label: "Admin", title: "Admin & staff sign in", hint: "Manage employees, clients, timesheets, invoices and payroll." },
   { key: "employee", label: "Employee", title: "Employee sign in", hint: "Submit timesheets and download your pay statements." },
-  { key: "client", label: "Client", title: "Client sign in", hint: "Review consultants' timesheets, invoices and payments." },
 ] as const;
 
 export function LoginForm({ next, initialPortal, inactive }: { next?: string; initialPortal?: string; inactive?: boolean }) {
@@ -25,7 +24,7 @@ export function LoginForm({ next, initialPortal, inactive }: { next?: string; in
   const current = PORTALS.find((p) => p.key === portal)!;
   return (
     <>
-      <div className="mb-8 grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1" role="tablist">
+      <div className="mb-8 grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1" role="tablist">
         {PORTALS.map((p) => (
           <button
             key={p.key}
@@ -75,7 +74,7 @@ export function LoginForm({ next, initialPortal, inactive }: { next?: string; in
           </p>
         ) : (
           <p className="text-center text-sm text-slate-500">
-            No login yet? Your {portal === "client" ? "account manager" : "administrator"} sends you an invite by email.
+            No login yet? Your administrator sends you an invite by email.
           </p>
         )}
       </form>

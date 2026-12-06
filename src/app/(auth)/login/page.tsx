@@ -9,6 +9,6 @@ export default async function LoginPage({
   searchParams: Promise<{ next?: string; portal?: string; inactive?: string }>;
 }) {
   const { next, portal, inactive } = await searchParams;
-  const initial = portal ?? (next?.startsWith("/client") ? "client" : next?.startsWith("/my") ? "employee" : undefined);
+  const initial = portal ?? (next?.startsWith("/my") ? "employee" : undefined);
   return <LoginForm next={next} initialPortal={initial} inactive={!!inactive} />;
 }
