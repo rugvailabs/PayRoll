@@ -11,16 +11,12 @@ const ALLOWED: Record<string, string> = {
   "application/pdf": ".pdf",
   "image/png": ".png",
   "image/jpeg": ".jpg",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
-  "application/vnd.ms-excel": ".xls",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
-  "application/msword": ".doc",
 };
 
 export function validateUpload(file: File): string | null {
   if (!file || file.size === 0) return "Choose a file to upload.";
   if (file.size > MAX_UPLOAD_BYTES) return "File is larger than 10 MB.";
-  if (!ALLOWED[file.type]) return "Allowed file types: PDF, PNG, JPG, Excel, Word.";
+  if (!ALLOWED[file.type]) return "Allowed file types: PDF, PNG, JPG.";
   return null;
 }
 

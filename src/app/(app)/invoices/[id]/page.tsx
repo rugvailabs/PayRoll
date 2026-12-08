@@ -6,7 +6,7 @@ import { can, requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { centsToInput, dateToInput, formatDate, formatDateTime, formatMinutes, formatMoney, fullName, todayUtc } from "@/lib/format";
 import { balanceOf, daysOverdue, displayStatus } from "@/lib/finance";
-import { DeletePayment, InvoiceActions, PaymentForm } from "./panels";
+import { DeletePayment, InvoiceActions, PaymentForm, RevokeTimesheet } from "./panels";
 
 export const metadata: Metadata = { title: "Invoice" };
 
@@ -32,6 +32,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const st = displayStatus(inv);
   const balance = inv.status === "VOID" ? 0 : balanceOf(inv);
   const od = st === "OVERDUE" ? daysOverdue(inv) : 0;
+  const canRevoke = can(user.role, "timesheets.approve") && inv.status !== "VOID" && inv.status !== "PAID" && inv.amountPaid === 0;
 
   return (
     <>
@@ -149,6 +150,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
                     {t.attachments.map((a) => (
                       <a key={a.id} href={`/api/attachments/${a.id}`} target="_blank" className="mt-1 block truncate text-xs text-slate-500 hover:text-brand-600">📎 {a.fileName}</a>
                     ))}
+                    {canRevoke && <RevokeTimesheet id={t.id} />}
                   </li>
                 ))}
               </ul>

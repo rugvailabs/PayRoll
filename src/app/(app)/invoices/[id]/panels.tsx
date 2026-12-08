@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { Alert, Card, CardHeader, SelectField, TextField } from "@/components/ui";
 import { SubmitButton } from "@/components/ui/client";
 import { PAYMENT_METHODS } from "@/lib/options";
+import { revokeInvoicedTimesheetAction, type TsState } from "@/app/(app)/timesheets/actions";
 import { deletePaymentAction, invoiceOpAction, recordPaymentAction, type InvState } from "../actions";
 
 export function InvoiceActions({ id, status, onHold, canVoid, dueDate }: { id: string; status: string; onHold: boolean; canVoid: boolean; dueDate: string }) {
@@ -60,6 +61,22 @@ export function PaymentForm({ invoiceId, balance, today }: { invoiceId: string; 
         <SubmitButton variant="success" className="w-full" pendingText="Recording…" confirm="Record this payment?">Record payment</SubmitButton>
       </form>
     </Card>
+  );
+}
+
+/** Pulls a timesheet back off this invoice (and payroll, if applicable) when a client disputes it. */
+export function RevokeTimesheet({ id }: { id: string }) {
+  const [state, action] = useActionState<TsState, FormData>(revokeInvoicedTimesheetAction, undefined);
+  if (state?.ok) return <p className="mt-1 text-xs font-medium text-emerald-600">{state.ok}</p>;
+  return (
+    <form action={action} className="mt-2 space-y-1.5">
+      <input type="hidden" name="id" value={id} />
+      <input name="note" placeholder="Reason for the employee (optional)" className="control h-8 text-xs" />
+      {state?.error && <p className="text-xs font-medium text-red-600">{state.error}</p>}
+      <SubmitButton variant="danger" size="sm" pendingText="Revoking…" confirm="Pull this timesheet back for correction?">
+        Revoke from invoice
+      </SubmitButton>
+    </form>
   );
 }
 

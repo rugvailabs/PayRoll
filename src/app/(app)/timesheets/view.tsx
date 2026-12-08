@@ -25,7 +25,7 @@ export function editorDays(ts: FullTimesheet) {
     const dowIdx = d.getUTCDay();
     return {
       key,
-      label: d.toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" }),
+      label: `${String(d.getUTCDate()).padStart(2, "0")}-${d.toLocaleDateString("en-US", { timeZone: "UTC", month: "short" })}-${d.getUTCFullYear()}`,
       dow: d.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short" }),
       weekend: dowIdx === 0 || dowIdx === 6,
       inRange: inPlacement(ts.placement, d),

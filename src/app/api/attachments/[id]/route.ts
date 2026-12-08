@@ -6,7 +6,7 @@ import { SESSION_COOKIE, verifySession, type Role } from "@/lib/session";
 import { can } from "@/lib/auth";
 import { readUpload } from "@/lib/files";
 
-export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await verifySession((await cookies()).get(SESSION_COOKIE)?.value);
   if (!session) return new NextResponse("Unauthorized", { status: 401 });
   const { id } = await params;
@@ -23,11 +23,12 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   if (!isOwner && !isClientViewer && !can(r, "timesheets.approve") && !can(r, "invoices.manage") && !can(r, "payroll.manage"))
     return new NextResponse("Forbidden", { status: 403 });
 
+  const download = new URL(req.url).searchParams.get("download");
   const data = await readUpload(att.organizationId, att.storedName);
   return new NextResponse(new Uint8Array(data), {
     headers: {
       "Content-Type": att.mimeType,
-      "Content-Disposition": `inline; filename="${att.fileName.replace(/["\\\r\n]/g, "_")}"`,
+      "Content-Disposition": `${download ? "attachment" : "inline"}; filename="${att.fileName.replace(/["\\\r\n]/g, "_")}"`,
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "private, no-store",
     },

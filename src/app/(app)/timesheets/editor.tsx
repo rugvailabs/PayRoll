@@ -1,7 +1,8 @@
 "use client";
 
 import { useActionState, useMemo, useRef, useState } from "react";
-import { Paperclip, Trash2, Upload } from "lucide-react";
+import { flushSync } from "react-dom";
+import { Download, Paperclip, Trash2, Upload } from "lucide-react";
 import { Alert, Card, CardHeader, cn, Legend } from "@/components/ui";
 import { SubmitButton } from "@/components/ui/client";
 import { deleteAttachmentAction, saveTimesheetAction, uploadAttachmentAction, type TsState } from "./actions";
@@ -39,9 +40,17 @@ export function TimesheetEditor({
   const [state, action] = useActionState<TsState, FormData>(saveTimesheetAction, undefined);
   const [upState, upAction] = useActionState<TsState, FormData>(uploadAttachmentAction, undefined);
   const [values, setValues] = useState(() => Object.fromEntries(days.map((d) => [d.key, { reg: d.reg, ot: d.ot }])));
-  const intentRef = useRef<HTMLInputElement>(null);
   const [clickedIntent, setClickedIntent] = useState<string | null>(null);
-  const setIntent = (v: string) => { if (intentRef.current) intentRef.current.value = v; setClickedIntent(v); };
+  const formRef = useRef<HTMLFormElement>(null);
+  // A clicked submit button's name/value pair isn't reliably included in the FormData React
+  // builds for the very first submission of a given action (reproducibly missing on click 1,
+  // present from click 2 onward). Driving the value from a controlled hidden field we flush
+  // synchronously before manually requesting submission sidesteps that entirely.
+  const submitWithIntent = (e: React.MouseEvent<HTMLButtonElement>, intent: string) => {
+    e.preventDefault();
+    flushSync(() => setClickedIntent(intent));
+    formRef.current?.requestSubmit();
+  };
 
   const totals = useMemo(() => {
     let reg = 0, ot = 0;
@@ -61,9 +70,9 @@ export function TimesheetEditor({
 
   return (
     <div className="grid gap-6 xl:grid-cols-3">
-      <form action={action} className="xl:col-span-2">
+      <form ref={formRef} action={action} className="xl:col-span-2">
         <input type="hidden" name="id" value={id} />
-        <input type="hidden" name="intent" ref={intentRef} defaultValue="save" />
+        <input type="hidden" name="intent" value={clickedIntent ?? "save"} readOnly />
         <div className="mb-3">
           <Legend
             items={[
@@ -143,11 +152,11 @@ export function TimesheetEditor({
           </div>
           {editable && (
             <div className="flex flex-wrap justify-end gap-2 rounded-b-xl border-t border-slate-100 bg-slate-50 px-5 py-4">
-              <SubmitButton active={clickedIntent === "save"} onClick={() => setIntent("save")} variant="warning">Save draft</SubmitButton>
+              <SubmitButton active={clickedIntent === "save"} onClick={(e) => submitWithIntent(e, "save")} variant="warning">Save draft</SubmitButton>
               {canApprove ? (
-                <SubmitButton active={clickedIntent === "approve"} onClick={() => setIntent("approve")} variant="success" pendingText="Approving…">Save &amp; approve</SubmitButton>
+                <SubmitButton active={clickedIntent === "approve"} onClick={(e) => submitWithIntent(e, "approve")} variant="success" pendingText="Approving…">Save &amp; approve</SubmitButton>
               ) : (
-                <SubmitButton active={clickedIntent === "submit"} onClick={() => setIntent("submit")} variant="success" pendingText="Submitting…">Submit for approval</SubmitButton>
+                <SubmitButton active={clickedIntent === "submit"} onClick={(e) => submitWithIntent(e, "submit")} variant="success" pendingText="Submitting…">Submit for approval</SubmitButton>
               )}
             </div>
           )}
@@ -168,6 +177,9 @@ export function TimesheetEditor({
                   {a.fileName}
                 </a>
                 <span className="text-xs text-slate-400">{(a.size / 1024).toFixed(0)} KB</span>
+                <a href={`/api/attachments/${a.id}?download=1`} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Download file">
+                  <Download size={14} />
+                </a>
                 {editable && (
                   <form action={deleteAttachmentAction}>
                     <input type="hidden" name="attachmentId" value={a.id} />
@@ -184,9 +196,9 @@ export function TimesheetEditor({
               <input type="hidden" name="id" value={id} />
               <label className="flex cursor-pointer flex-col items-center gap-1 rounded-lg border-2 border-dashed border-slate-300 px-4 py-6 text-center text-sm text-slate-500 hover:border-brand-300 hover:bg-brand-50/40">
                 <Upload size={20} className="text-slate-400" />
-                <span>Choose a PDF, image, Excel or Word file</span>
+                <span>Choose a PDF or image file</span>
                 <span className="text-xs">Max 10 MB</span>
-                <input type="file" name="file" className="mt-2 text-xs" accept=".pdf,.png,.jpg,.jpeg,.xlsx,.xls,.docx,.doc" required />
+                <input type="file" name="file" className="mt-2 text-xs" accept=".pdf,.png,.jpg,.jpeg" required />
               </label>
               <SubmitButton variant="secondary" className="w-full" pendingText="Uploading…">Upload file</SubmitButton>
             </form>

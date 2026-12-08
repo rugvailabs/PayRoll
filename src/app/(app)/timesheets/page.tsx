@@ -13,26 +13,35 @@ export const metadata: Metadata = { title: "Timesheets" };
 export default async function TimesheetsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; client?: string; approved?: string; raiseError?: string }>;
+  searchParams: Promise<{ status?: string; client?: string; employee?: string; year?: string; approved?: string; raiseError?: string }>;
 }) {
   const user = await requirePermission("timesheets.approve");
   const oid = user.organizationId;
-  const { status = "SUBMITTED", client = "", approved, raiseError } = await searchParams;
+  const { status = "SUBMITTED", client = "", employee = "", year = "", approved, raiseError } = await searchParams;
   const canRaise = can(user.role, "invoices.manage") && can(user.role, "payroll.manage");
   const selectable = status === "SUBMITTED" || (status === "APPROVED" && canRaise);
 
-  const [counts, clients] = await Promise.all([
+  const [counts, clients, employees] = await Promise.all([
     db.timesheet.groupBy({ by: ["status"], where: { organizationId: oid }, _count: true }),
     db.client.findMany({ where: { organizationId: oid }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    db.employee.findMany({ where: { organizationId: oid }, orderBy: [{ firstName: "asc" }, { lastName: "asc" }], select: { id: true, firstName: true, lastName: true } }),
   ]);
   const countOf = (s: string) => counts.find((c) => c.status === s)?._count ?? 0;
-  const qs = (s: string) => `/timesheets?status=${s}${client ? `&client=${client}` : ""}`;
+  const qs = (s: string) =>
+    `/timesheets?status=${s}${client ? `&client=${client}` : ""}${employee ? `&employee=${employee}` : ""}${year ? `&year=${year}` : ""}`;
+  const thisYear = todayUtc().getUTCFullYear();
+  // A year ahead too, so the filter keeps working as placements are set up for next year in advance.
+  const years = Array.from({ length: 7 }, (_, i) => thisYear + 1 - i);
 
   // "Missing": active placements whose last completed period has no submitted/approved timesheet.
   let missing: { key: string; employeeId: string; name: string; code: string; client: string; start: Date; end: Date; frequency: string; status?: string }[] = [];
   if (status === "MISSING") {
     const placements = await db.placement.findMany({
-      where: { organizationId: oid, status: "ACTIVE", employee: { status: "ACTIVE" }, ...(client ? { clientId: client } : {}) },
+      where: {
+        organizationId: oid, status: "ACTIVE", employee: { status: "ACTIVE" },
+        ...(client ? { clientId: client } : {}),
+        ...(employee ? { employeeId: employee } : {}),
+      },
       include: { employee: true, client: true, timesheets: true },
     });
     for (const p of placements) {
@@ -58,6 +67,10 @@ export default async function TimesheetsPage({
             organizationId: oid,
             ...(status !== "ALL" ? { status } : {}),
             ...(client ? { placement: { clientId: client } } : {}),
+            ...(employee ? { employeeId: employee } : {}),
+            ...(year
+              ? { periodStart: { gte: new Date(Date.UTC(Number(year), 0, 1)), lte: new Date(Date.UTC(Number(year), 11, 31, 23, 59, 59, 999)) } }
+              : {}),
           },
           include: {
             employee: true,
@@ -111,7 +124,18 @@ export default async function TimesheetsPage({
             <option value="">All clients</option>
             {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
+          <select name="employee" defaultValue={employee} className="control max-w-64">
+            <option value="">All candidates</option>
+            {employees.map((e) => <option key={e.id} value={e.id}>{fullName(e)}</option>)}
+          </select>
+          <select name="year" defaultValue={year} className="control max-w-32">
+            <option value="">All years</option>
+            {years.map((y) => <option key={y} value={y}>{y}</option>)}
+          </select>
           <button className="inline-flex h-9 items-center rounded-lg bg-white px-3.5 text-sm font-medium text-slate-700 ring-1 ring-inset ring-slate-200 shadow-[0_1px_2px_rgba(16,24,40,0.05)] transition hover:bg-slate-50 hover:text-slate-900">Filter</button>
+          {(client || employee || year) && (
+            <Link href={`/timesheets?status=${status}`} className="self-center text-sm text-slate-500 hover:underline">Clear</Link>
+          )}
         </form>
 
         {status === "MISSING" ? (
@@ -149,6 +173,7 @@ export default async function TimesheetsPage({
                     <th>Employee name</th><th>From date</th><th>To date</th><th>Submitted on</th>
                     <th className="text-right">Total hours</th><th className="text-right">Billable hours</th>
                     <th>Status</th><th>Client</th><th>Frequency</th><th>Employee ID</th><th>Files</th>
+                    <th>View</th><th>Download</th>
                     {status === "APPROVED" && <><th>Invoice</th><th>Payroll</th></>}
                   </tr>
                 </thead>
@@ -172,6 +197,8 @@ export default async function TimesheetsPage({
                       <td>{frequencyLabel(t.placement.timesheetFrequency)}</td>
                       <td className="font-mono text-xs">{t.employee.employeeCode}</td>
                       <td>{t._count.attachments ? `📎 ${t._count.attachments}` : <span className="text-red-500">None</span>}</td>
+                      <td><Link href={`/timesheets/${t.id}`} className="text-brand-600 hover:underline">View</Link></td>
+                      <td><a href={`/api/timesheets/${t.id}/download`} className="text-brand-600 hover:underline">Download</a></td>
                       {status === "APPROVED" && (
                         <>
                           <td>

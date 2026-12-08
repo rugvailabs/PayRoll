@@ -13,7 +13,7 @@ import { sendInvoicesAction } from "./actions";
 
 export const metadata: Metadata = { title: "Invoices" };
 
-type SP = { status?: string; q?: string; candidate?: string; client?: string; raised?: string; payslips?: string; run?: string; sent?: string; failed?: string };
+type SP = { status?: string; q?: string; candidate?: string; client?: string; raised?: string; payslips?: string; run?: string; sent?: string; failed?: string; revoked?: string };
 
 export default async function InvoicesPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requirePermission("invoices.manage");
@@ -69,6 +69,11 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
             {sp.sent} invoice(s) emailed to clients with the invoice PDF and approved timesheets attached.
             {sp.failed && ` ${sp.failed} failed to send. Check the Email Outbox.`}
           </Alert>
+        </div>
+      )}
+      {sp.revoked && (
+        <div className="mb-4">
+          <Alert tone="success">Timesheet revoked. That was the invoice's only line, so the invoice was removed. The employee can now update and resubmit it.</Alert>
         </div>
       )}
 

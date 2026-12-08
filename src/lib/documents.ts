@@ -43,6 +43,26 @@ export async function buildTimesheetPdf(organizationId: string, timesheetId: str
   };
 }
 
+/** One timesheet as a standalone download: its generated PDF plus the original client-approved files. */
+export async function timesheetBundle(organizationId: string, timesheetId: string) {
+  const ts = await db.timesheet.findFirst({
+    where: { id: timesheetId, organizationId },
+    include: { attachments: true, employee: true },
+  });
+  if (!ts) return null;
+  const pdf = await buildTimesheetPdf(organizationId, timesheetId);
+  const files: DocFile[] = pdf ? [pdf] : [];
+  for (const a of ts.attachments) {
+    try {
+      const content = await readUpload(organizationId, a.storedName);
+      files.push({ filename: safeName(a.fileName), content: new Uint8Array(content), contentType: a.mimeType });
+    } catch {
+      // Skip a missing upload rather than failing the whole download.
+    }
+  }
+  return { ts, files };
+}
+
 /**
  * Everything that goes to the client with an invoice: the invoice PDF, a generated
  * PDF for each timesheet on it, and the original client-approved files uploaded by the employee.

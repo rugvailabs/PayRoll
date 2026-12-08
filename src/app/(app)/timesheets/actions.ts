@@ -9,6 +9,7 @@ import { emailLayout, esc, sendEmail } from "@/lib/email";
 import { deleteUpload, saveUpload, validateUpload } from "@/lib/files";
 import { dateToInput, eachDay, formatDate, formatMinutes, fullName, parseDate, parseHours, periodFor, str } from "@/lib/format";
 import { EDITABLE_STATUSES, inPlacement } from "@/lib/timesheets";
+import { rowsFromTimesheets } from "@/lib/payroll";
 
 export type TsState = { error?: string; ok?: string } | undefined;
 
@@ -197,19 +198,40 @@ export async function reviewTimesheetAction(_: TsState, fd: FormData): Promise<T
   const id = String(fd.get("id"));
   const decision = String(fd.get("decision")); // approve | reject | reopen
   const note = str(fd.get("reviewNote"));
-  const { user, ts, isApprover } = await loadForUser(id);
+  const { user, ts, isOwner, isApprover } = await loadForUser(id);
   if (!ts) return { error: "Timesheet not found." };
-  if (!isApprover) return { error: "You cannot review timesheets." };
 
   if (decision === "reopen") {
-    if (ts.status !== "APPROVED" && ts.status !== "SUBMITTED") return { error: "Only submitted or approved timesheets can be reopened." };
+    // The owning employee may only withdraw their own still-pending submission; an approver can also
+    // reopen one they already approved (as long as it hasn't been invoiced or run through payroll).
+    if (isOwner && !isApprover) {
+      if (ts.status !== "SUBMITTED") return { error: "This timesheet has already been reviewed. Ask your admin to reopen it." };
+    } else if (!isApprover) {
+      return { error: "You cannot review timesheets." };
+    } else if (ts.status !== "APPROVED" && ts.status !== "SUBMITTED") {
+      return { error: "Only submitted or approved timesheets can be reopened." };
+    }
     if (ts.invoiceId || ts.payslipId) return { error: "This timesheet is already on an invoice or payroll. Remove it there first." };
-    await db.timesheet.update({ where: { id }, data: { status: "DRAFT", reviewedAt: null, reviewedById: null, reviewedByName: null } });
-    await audit(user.organizationId, user.id, "REOPEN", "Timesheet", id);
-    revalidatePath(`/timesheets/${id}`);
-    return { ok: "Timesheet moved back to draft." };
+    await db.timesheet.update({
+      where: { id },
+      data: { status: "DRAFT", submittedAt: null, reviewedAt: null, reviewedById: null, reviewedByName: null },
+    });
+    await audit(user.organizationId, user.id, isOwner && !isApprover ? "WITHDRAW" : "REOPEN", "Timesheet", id);
+    if (isOwner && !isApprover) {
+      await notifyRoles(user.organizationId, ["ADMIN", "MANAGER"], {
+        type: "TIMESHEET_WITHDRAWN",
+        title: `Timesheet withdrawn: ${fullName(ts.employee)}`,
+        body: `${ts.placement.client.name} · ${formatDate(ts.periodStart)} – ${formatDate(ts.periodEnd)}`,
+        link: `/timesheets/${id}`,
+      });
+    }
+    revalidatePath("/timesheets");
+    revalidatePath("/my/timesheets");
+    revalidatePath(editorPath(id, isOwner, isApprover));
+    return { ok: isOwner && !isApprover ? "Timesheet withdrawn. You can edit and resubmit it." : "Timesheet moved back to draft." };
   }
 
+  if (!isApprover) return { error: "You cannot review timesheets." };
   if (ts.status !== "SUBMITTED") return { error: "Only submitted timesheets can be approved or rejected." };
   if (decision === "reject" && !note) return { error: "Add a reason so the employee knows what to fix." };
   const approved = decision === "approve";
@@ -298,4 +320,121 @@ export async function raiseAction(fd: FormData) {
   revalidatePath("/invoices");
   revalidatePath("/payroll");
   redirect(`/invoices?status=DRAFT&raised=${result.invoices}&payslips=${result.payslips}${result.runId ? `&run=${result.runId}` : ""}`);
+}
+
+/**
+ * Pulls a timesheet back off an invoice (and payroll, if it's on one) so the employee can correct and
+ * resubmit it — e.g. when a client disputes the hours after the invoice was raised. Blocked once money
+ * has actually moved (a payment was recorded, or the payroll run is past draft).
+ */
+export async function revokeInvoicedTimesheetAction(_: TsState, fd: FormData): Promise<TsState> {
+  const user = await requireUser();
+  if (!can(user.role, "invoices.manage") || !can(user.role, "timesheets.approve"))
+    return { error: "You do not have permission to do this." };
+  const oid = user.organizationId;
+  const id = String(fd.get("id"));
+  const note = str(fd.get("note"));
+
+  const ts = await db.timesheet.findFirst({
+    where: { id, organizationId: oid },
+    include: { employee: true, placement: { include: { client: true } } },
+  });
+  if (!ts) return { error: "Timesheet not found." };
+  if (!ts.invoiceId) return { error: "This timesheet is not on an invoice." };
+
+  const invoice = await db.invoice.findFirst({ where: { id: ts.invoiceId, organizationId: oid }, include: { lines: true } });
+  if (!invoice) return { error: "Invoice not found." };
+  if (invoice.status === "PAID" || invoice.amountPaid > 0)
+    return { error: "This invoice already has a payment recorded. Remove the payment before revoking." };
+
+  const payslip = ts.payslipId
+    ? await db.payslip.findFirst({ where: { id: ts.payslipId }, include: { payrollRun: true } })
+    : null;
+  if (payslip && (payslip.status === "PAID" || payslip.payrollRun.status !== "DRAFT"))
+    return { error: "This timesheet is already on an approved or paid payroll run. Remove it there first." };
+
+  const invoiceDeleted = await db.$transaction(async (tx) => {
+    const remainingLines = invoice.lines.filter((l) => l.timesheetId !== id);
+    await tx.invoiceLine.deleteMany({ where: { invoiceId: invoice.id, timesheetId: id } });
+    if (remainingLines.length === 0) {
+      await tx.invoice.delete({ where: { id: invoice.id } });
+    } else {
+      const newTotal = remainingLines.reduce((a, l) => a + l.amount, 0);
+      await tx.invoice.update({ where: { id: invoice.id }, data: { subtotal: newTotal, total: newTotal } });
+    }
+
+    if (payslip) {
+      const siblings = await tx.timesheet.findMany({
+        where: { payslipId: payslip.id, NOT: { id } },
+        include: { employee: true, placement: true },
+      });
+      if (siblings.length === 0) {
+        await tx.payslip.delete({ where: { id: payslip.id } });
+        const remainingSlips = await tx.payslip.count({ where: { payrollRunId: payslip.payrollRunId } });
+        if (remainingSlips === 0) await tx.payrollRun.delete({ where: { id: payslip.payrollRunId } });
+      } else {
+        const [row] = [...rowsFromTimesheets(siblings).values()];
+        const grossPay = row.regularPay + row.overtimePay + payslip.adjustments;
+        await tx.payslip.update({
+          where: { id: payslip.id },
+          data: {
+            regularMinutes: row.regularMinutes, overtimeMinutes: row.overtimeMinutes,
+            regularPay: row.regularPay, overtimePay: row.overtimePay, grossPay,
+          },
+        });
+      }
+      const agg = await tx.payslip.aggregate({ where: { payrollRunId: payslip.payrollRunId }, _sum: { grossPay: true } });
+      await tx.payrollRun.update({ where: { id: payslip.payrollRunId }, data: { totalGross: agg._sum.grossPay ?? 0 } }).catch(() => {});
+    }
+
+    await tx.timesheet.update({
+      where: { id },
+      data: {
+        status: "DRAFT", invoiceId: null, payslipId: null,
+        submittedAt: null, reviewedAt: null, reviewedById: null, reviewedByName: null,
+        reviewNote: note,
+      },
+    });
+    return remainingLines.length === 0;
+  });
+
+  await audit(oid, user.id, "REVOKE_FROM_INVOICE", "Timesheet", id, note ?? undefined);
+
+  const period = `${formatDate(ts.periodStart)} – ${formatDate(ts.periodEnd)}`;
+  if (ts.employee.userId) {
+    await notifyUsers(oid, [ts.employee.userId], {
+      type: "TIMESHEET_REVOKED",
+      title: "Timesheet pulled back for correction",
+      body: `${ts.placement.client.name} · ${period}${note ? ` · ${note}` : ""}`,
+      link: `/my/timesheets/${id}`,
+    });
+  }
+  await sendEmail({
+    organizationId: oid,
+    to: ts.employee.email,
+    subject: `Action needed: timesheet pulled back (${period})`,
+    type: "TIMESHEET_REVOKED",
+    relatedId: id,
+    html: emailLayout(
+      user.organization.name,
+      "Your timesheet needs another look",
+      `<p>Hello ${esc(ts.employee.firstName)},</p>
+       <p>Your timesheet for <b>${esc(ts.placement.client.name)}</b> (${esc(period)}) was pulled back from invoicing for correction.</p>
+       ${note ? `<p><b>Note:</b> ${esc(note)}</p>` : ""}
+       <p>Please update it and submit it again.</p>`,
+      { label: "Open timesheet", url: `${process.env.APP_URL}/my/timesheets/${id}` },
+    ),
+  });
+
+  revalidatePath("/timesheets");
+  revalidatePath("/my/timesheets");
+  revalidatePath("/invoices");
+  revalidatePath("/payroll");
+  if (payslip) revalidatePath(`/payroll/${payslip.payrollRunId}`);
+  if (invoiceDeleted) {
+    revalidatePath("/invoices");
+    redirect("/invoices?revoked=1");
+  }
+  revalidatePath(`/invoices/${invoice.id}`);
+  return { ok: "Timesheet pulled back. The employee can now update and resubmit it." };
 }
