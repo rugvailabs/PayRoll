@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { Badge, Card, CardBody, CardHeader, DescList, PageHeader } from "@/components/ui";
+import { Badge, Card, CardBody, CardHeader, DescList, LinkButton, PageHeader } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formatDate, formatMoney, frequencyLabel, fullName } from "@/lib/format";
@@ -30,6 +30,7 @@ export default async function MyProfilePage() {
         title={name}
         subtitle={`${e.employeeCode} · ${e.jobTitle?.name ?? "No job title"}`}
         back={{ href: "/my", label: "My Dashboard" }}
+        actions={<LinkButton href="/my/profile/edit">Edit profile</LinkButton>}
       />
 
       <div className="grid gap-6 lg:grid-cols-3">
@@ -105,7 +106,7 @@ export default async function MyProfilePage() {
           </Card>
 
           <Card>
-            <CardHeader title="Something wrong?" subtitle="Request a correction from your admin" />
+            <CardHeader title="Pay, bank or status wrong?" subtitle="Request a correction from your admin" />
             <CardBody>
               <RequestCorrection />
             </CardBody>
