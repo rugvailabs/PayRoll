@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Alert, Badge, Card, EmptyState, LinkButton, PageHeader, Tabs } from "@/components/ui";
+import { FileArchive } from "lucide-react";
+import { Alert, Badge, buttonClass, Card, EmptyState, LinkButton, PageHeader, Tabs } from "@/components/ui";
 import { SubmitButton } from "@/components/ui/client";
 import { can, requirePermission } from "@/lib/auth";
-import { SelectAll } from "@/components/select-all";
+import { DownloadSelected, SelectAll } from "@/components/select-all";
 import { db } from "@/lib/db";
-import { addDays, dateToInput, formatDate, formatMinutes, frequencyLabel, fullName, periodFor, todayUtc } from "@/lib/format";
+import { addDays, dateToInput, formatDate, formatMinutes, frequencyLabel, fullName, monthRangeFilter, periodFor, todayUtc } from "@/lib/format";
 import { bulkApproveAction, raiseAction } from "./actions";
 
 export const metadata: Metadata = { title: "Timesheets" };
@@ -13,13 +14,14 @@ export const metadata: Metadata = { title: "Timesheets" };
 export default async function TimesheetsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; client?: string; employee?: string; year?: string; approved?: string; raiseError?: string }>;
+  searchParams: Promise<{ status?: string; client?: string; employee?: string; from?: string; to?: string; approved?: string; raiseError?: string }>;
 }) {
   const user = await requirePermission("timesheets.approve");
   const oid = user.organizationId;
-  const { status = "SUBMITTED", client = "", employee = "", year = "", approved, raiseError } = await searchParams;
+  const { status = "SUBMITTED", client = "", employee = "", from = "", to = "", approved, raiseError } = await searchParams;
   const canRaise = can(user.role, "invoices.manage") && can(user.role, "payroll.manage");
-  const selectable = status === "SUBMITTED" || (status === "APPROVED" && canRaise);
+  const canAct = status === "SUBMITTED" || (status === "APPROVED" && canRaise);
+  const periodStart = monthRangeFilter(from, to);
 
   const [counts, clients, employees] = await Promise.all([
     db.timesheet.groupBy({ by: ["status"], where: { organizationId: oid }, _count: true }),
@@ -28,10 +30,7 @@ export default async function TimesheetsPage({
   ]);
   const countOf = (s: string) => counts.find((c) => c.status === s)?._count ?? 0;
   const qs = (s: string) =>
-    `/timesheets?status=${s}${client ? `&client=${client}` : ""}${employee ? `&employee=${employee}` : ""}${year ? `&year=${year}` : ""}`;
-  const thisYear = todayUtc().getUTCFullYear();
-  // A year ahead too, so the filter keeps working as placements are set up for next year in advance.
-  const years = Array.from({ length: 7 }, (_, i) => thisYear + 1 - i);
+    `/timesheets?status=${s}${client ? `&client=${client}` : ""}${employee ? `&employee=${employee}` : ""}${from ? `&from=${from}` : ""}${to ? `&to=${to}` : ""}`;
 
   // "Missing": active placements whose last completed period has no submitted/approved timesheet.
   let missing: { key: string; employeeId: string; name: string; code: string; client: string; start: Date; end: Date; frequency: string; status?: string }[] = [];
@@ -68,9 +67,7 @@ export default async function TimesheetsPage({
             ...(status !== "ALL" ? { status } : {}),
             ...(client ? { placement: { clientId: client } } : {}),
             ...(employee ? { employeeId: employee } : {}),
-            ...(year
-              ? { periodStart: { gte: new Date(Date.UTC(Number(year), 0, 1)), lte: new Date(Date.UTC(Number(year), 11, 31, 23, 59, 59, 999)) } }
-              : {}),
+            ...(periodStart ? { periodStart } : {}),
           },
           include: {
             employee: true,
@@ -128,12 +125,13 @@ export default async function TimesheetsPage({
             <option value="">All candidates</option>
             {employees.map((e) => <option key={e.id} value={e.id}>{fullName(e)}</option>)}
           </select>
-          <select name="year" defaultValue={year} className="control max-w-32">
-            <option value="">All years</option>
-            {years.map((y) => <option key={y} value={y}>{y}</option>)}
-          </select>
+          <div className="flex items-center gap-1.5">
+            <input type="month" name="from" defaultValue={from} aria-label="From month" className="control max-w-40" />
+            <span className="text-sm text-slate-400">to</span>
+            <input type="month" name="to" defaultValue={to} aria-label="To month" className="control max-w-40" />
+          </div>
           <button className="inline-flex h-9 items-center rounded-lg bg-white px-3.5 text-sm font-medium text-slate-700 ring-1 ring-inset ring-slate-200 shadow-[0_1px_2px_rgba(16,24,40,0.05)] transition hover:bg-slate-50 hover:text-slate-900">Filter</button>
-          {(client || employee || year) && (
+          {(client || employee || from || to) && (
             <Link href={`/timesheets?status=${status}`} className="self-center text-sm text-slate-500 hover:underline">Clear</Link>
           )}
         </form>
@@ -169,7 +167,7 @@ export default async function TimesheetsPage({
               <table className="data-table">
                 <thead>
                   <tr>
-                    {selectable && <th className="w-8"><SelectAll /></th>}
+                    <th className="w-8"><SelectAll /></th>
                     <th>Employee name</th><th>From date</th><th>To date</th><th>Submitted on</th>
                     <th className="text-right">Total hours</th><th className="text-right">Billable hours</th>
                     <th>Status</th><th>Client</th><th>Frequency</th><th>Employee ID</th><th>Files</th>
@@ -180,12 +178,10 @@ export default async function TimesheetsPage({
                 <tbody>
                   {timesheets.map((t) => (
                     <tr key={t.id}>
-                      {selectable && (
-                        <td>
-                          <input type="checkbox" name="ids" value={t.id} className="h-4 w-4" aria-label="Select"
-                            disabled={status === "APPROVED" && !!t.invoiceId && !!t.payslipId} />
-                        </td>
-                      )}
+                      <td>
+                        <input type="checkbox" name="ids" value={t.id} className="h-4 w-4" aria-label="Select"
+                          disabled={status === "APPROVED" && canAct && !!t.invoiceId && !!t.payslipId} />
+                      </td>
                       <td><Link href={`/timesheets/${t.id}`} className="font-medium text-slate-900 hover:text-brand-600">{fullName(t.employee)}</Link></td>
                       <td>{formatDate(t.periodStart)}</td>
                       <td>{formatDate(t.periodEnd)}</td>
@@ -220,17 +216,18 @@ export default async function TimesheetsPage({
                 </tbody>
               </table>
             </div>
-            {status === "SUBMITTED" && (
-              <div className="flex justify-end border-t border-slate-100 p-4">
-                <SubmitButton variant="success" pendingText="Approving…">Approve selected</SubmitButton>
+            <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-b-xl border-t border-slate-200 bg-white/90 p-4 backdrop-blur">
+              <p className="text-xs text-slate-500">
+                {status === "APPROVED" && canRaise ? "Rows already invoiced and on payroll can't be selected." : "Select rows to download them together as a ZIP."}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <DownloadSelected href="/api/export/timesheets-zip" className={buttonClass("secondary")}>
+                  <FileArchive size={16} /> Download selected (ZIP)
+                </DownloadSelected>
+                {status === "SUBMITTED" && <SubmitButton variant="success" pendingText="Approving…">Approve selected</SubmitButton>}
+                {status === "APPROVED" && canRaise && <SubmitButton pendingText="Raising…">Raise invoices &amp; payroll</SubmitButton>}
               </div>
-            )}
-            {status === "APPROVED" && canRaise && (
-              <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-b-xl border-t border-slate-200 bg-white/90 p-4 backdrop-blur">
-                <p className="text-xs text-slate-500">Rows already invoiced and on payroll can&apos;t be selected.</p>
-                <SubmitButton pendingText="Raising…">Raise invoices &amp; payroll</SubmitButton>
-              </div>
-            )}
+            </div>
           </form>
         )}
       </Card>

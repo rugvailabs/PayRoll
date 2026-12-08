@@ -13,18 +13,18 @@ import { sendInvoicesAction } from "./actions";
 
 export const metadata: Metadata = { title: "Invoices" };
 
-type SP = { status?: string; q?: string; candidate?: string; client?: string; raised?: string; payslips?: string; run?: string; sent?: string; failed?: string; revoked?: string };
+type SP = { status?: string; q?: string; candidate?: string; client?: string; from?: string; to?: string; raised?: string; payslips?: string; run?: string; sent?: string; failed?: string; revoked?: string };
 
 export default async function InvoicesPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requirePermission("invoices.manage");
   const oid = user.organizationId;
   const sp = await searchParams;
-  const { status = "OPEN", q = "", candidate = "", client = "" } = sp;
+  const { status = "OPEN", q = "", candidate = "", client = "", from = "", to = "" } = sp;
   const today = todayUtc();
 
   const [invoices, candidates, clients, draftCount] = await Promise.all([
     db.invoice.findMany({
-      where: invoiceWhere(oid, { status, q, candidate, client }),
+      where: invoiceWhere(oid, { status, q, candidate, client, from, to }),
       include: { client: true, timesheets: { select: { employee: { select: { firstName: true, middleName: true, lastName: true } } } } },
       orderBy: { issueDate: "desc" },
       take: 500,
@@ -33,7 +33,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
     db.client.findMany({ where: { organizationId: oid }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.invoice.count({ where: { organizationId: oid, status: "DRAFT" } }),
   ]);
-  const filters = new URLSearchParams({ status, ...(q && { q }), ...(candidate && { candidate }), ...(client && { client }) });
+  const filters = new URLSearchParams({ status, ...(q && { q }), ...(candidate && { candidate }), ...(client && { client }), ...(from && { from }), ...(to && { to }) });
   const qs = (s: string) => {
     const f = new URLSearchParams(filters);
     f.set("status", s);
@@ -101,8 +101,13 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
               <option value="">All clients</option>
               {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
+            <div className="flex items-center gap-1.5">
+              <input type="month" name="from" defaultValue={from} aria-label="From month" className="control max-w-40" />
+              <span className="text-sm text-slate-400">to</span>
+              <input type="month" name="to" defaultValue={to} aria-label="To month" className="control max-w-40" />
+            </div>
             <button className={buttonClass("secondary")}>Apply</button>
-            {(q || candidate || client) && <Link href={`/invoices?status=${status}`} className="text-sm text-slate-500 hover:underline">Clear</Link>}
+            {(q || candidate || client || from || to) && <Link href={`/invoices?status=${status}`} className="text-sm text-slate-500 hover:underline">Clear</Link>}
           </Toolbar>
         </form>
 

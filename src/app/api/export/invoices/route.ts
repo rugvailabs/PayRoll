@@ -16,6 +16,8 @@ export async function GET(req: Request) {
       q: p.get("q") ?? "",
       candidate: p.get("candidate") ?? "",
       client: p.get("client") ?? "",
+      from: p.get("from") ?? "",
+      to: p.get("to") ?? "",
     }),
     include: { client: true, timesheets: { select: { employee: { select: { firstName: true, middleName: true, lastName: true } } } } },
     orderBy: { issueDate: "desc" },

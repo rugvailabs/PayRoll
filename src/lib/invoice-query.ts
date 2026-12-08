@@ -1,10 +1,10 @@
 import type { Prisma } from "@prisma/client";
-import { todayUtc } from "./format";
+import { monthRangeFilter, todayUtc } from "./format";
 
 /** Shared invoice list filters (used by the page and the Excel export so both match). */
 export function invoiceWhere(
   organizationId: string,
-  f: { status?: string; q?: string; candidate?: string; client?: string },
+  f: { status?: string; q?: string; candidate?: string; client?: string; from?: string; to?: string },
 ): Prisma.InvoiceWhereInput {
   const where: Prisma.InvoiceWhereInput = { organizationId };
   const status = f.status ?? "OPEN";
@@ -15,5 +15,7 @@ export function invoiceWhere(
   if (q) where.OR = [{ invoiceNumber: { contains: q } }, { client: { name: { contains: q } } }];
   if (f.candidate) where.timesheets = { some: { employeeId: f.candidate } };
   if (f.client) where.clientId = f.client;
+  const issueDate = monthRangeFilter(f.from ?? "", f.to ?? "");
+  if (issueDate) where.issueDate = issueDate;
   return where;
 }

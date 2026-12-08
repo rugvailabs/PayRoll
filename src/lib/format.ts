@@ -68,6 +68,20 @@ export function todayUtc() {
   return new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate()));
 }
 
+/** Turns "from"/"to" month-input values (YYYY-MM) into a Prisma gte/lte date range, inclusive of the full "to" month. */
+export function monthRangeFilter(from: string, to: string): { gte?: Date; lte?: Date } | undefined {
+  const range: { gte?: Date; lte?: Date } = {};
+  if (/^\d{4}-\d{2}$/.test(from)) {
+    const [y, m] = from.split("-").map(Number);
+    range.gte = new Date(Date.UTC(y, m - 1, 1));
+  }
+  if (/^\d{4}-\d{2}$/.test(to)) {
+    const [y, m] = to.split("-").map(Number);
+    range.lte = new Date(Date.UTC(y, m, 0, 23, 59, 59, 999));
+  }
+  return Object.keys(range).length ? range : undefined;
+}
+
 export function addDays(d: Date, days: number) {
   return new Date(d.getTime() + days * 86400000);
 }
