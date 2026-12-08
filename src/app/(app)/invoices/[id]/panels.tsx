@@ -22,7 +22,7 @@ export function InvoiceActions({ id, status, onHold, canVoid, dueDate }: { id: s
         <a href={`/api/invoices/${id}/pdf`} target="_blank" className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50">
           Download PDF
         </a>
-        {status !== "VOID" && btn("send", status === "DRAFT" ? "Send to client" : "Resend to client", status === "DRAFT" ? "primary" : "secondary")}
+        {status !== "VOID" && btn("send", status === "DRAFT" ? "Send to client" : "Resend to client", status === "DRAFT" ? "primary" : "secondary", "Email this invoice to the client?")}
         {(status === "SENT" || status === "PARTIAL") && btn("hold", onHold ? "Resume reminders" : "Put on hold")}
         {canVoid && status !== "VOID" && btn("void", "Void", "danger", "Void this invoice?")}
       </div>
@@ -64,7 +64,7 @@ export function PaymentForm({ invoiceId, balance, today }: { invoiceId: string; 
   );
 }
 
-/** Pulls a timesheet back off this invoice (and payroll, if applicable) when a client disputes it. */
+/** Pulls a timesheet back off this invoice when a client disputes it. */
 export function RevokeTimesheet({ id }: { id: string }) {
   const [state, action] = useActionState<TsState, FormData>(revokeInvoicedTimesheetAction, undefined);
   if (state?.ok) return <p className="mt-1 text-xs font-medium text-emerald-600">{state.ok}</p>;

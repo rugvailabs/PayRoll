@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Briefcase, ClipboardCheck, FilePen, Wallet } from "lucide-react";
+import { Briefcase, ClipboardCheck, FilePen } from "lucide-react";
 import { Alert, Badge, Card, CardHeader, EmptyState, LinkButton, PageHeader, StatCard } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { addDays, dateToInput, formatDate, formatMinutes, formatMoney, frequencyLabel, periodFor, todayUtc } from "@/lib/format";
+import { addDays, dateToInput, formatDate, formatMinutes, frequencyLabel, periodFor, todayUtc } from "@/lib/format";
 
 export const metadata: Metadata = { title: "My Dashboard" };
 
@@ -16,7 +16,7 @@ export default async function EmployeeDashboard() {
   const oid = user.organizationId;
   const today = todayUtc();
 
-  const [placements, timesheets, payslips, notifications] = await Promise.all([
+  const [placements, timesheets, notifications] = await Promise.all([
     db.placement.findMany({
       where: { employeeId: eid, organizationId: oid, status: "ACTIVE" },
       include: { client: true, timesheets: { select: { id: true, periodStart: true, status: true } } },
@@ -27,19 +27,12 @@ export default async function EmployeeDashboard() {
       orderBy: { periodStart: "desc" },
       take: 8,
     }),
-    db.payslip.findMany({
-      where: { employeeId: eid, organizationId: oid, status: "PAID" },
-      include: { payrollRun: true },
-      orderBy: { paidAt: "desc" },
-      take: 12,
-    }),
     db.notification.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" }, take: 5 }),
   ]);
 
   const rejected = timesheets.filter((t) => t.status === "REJECTED");
   const drafts = timesheets.filter((t) => t.status === "DRAFT");
   const pending = timesheets.filter((t) => t.status === "SUBMITTED");
-  const ytd = payslips.filter((p) => p.payrollRun.payDate.getUTCFullYear() === today.getUTCFullYear()).reduce((a, p) => a + p.grossPay, 0);
 
   // For each assignment: status of the last completed period and the current one.
   const periods = placements.map((p) => {
@@ -80,11 +73,10 @@ export default async function EmployeeDashboard() {
         </div>
       ))}
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
         <StatCard label="Current assignments" value={placements.length} hint={placements.map((p) => p.client.name).join(", ") || "Not assigned"} tone="blue" icon={<Briefcase size={18} />} />
         <StatCard label="Awaiting approval" value={pending.length} tone="amber" href="/my/timesheets" icon={<ClipboardCheck size={18} />} />
         <StatCard label="Drafts / rejected" value={drafts.length + rejected.length} tone={drafts.length + rejected.length ? "red" : "green"} href="/my/timesheets" icon={<FilePen size={18} />} />
-        <StatCard label="Gross pay this year" value={formatMoney(ytd)} hint={payslips[0] ? `Last paid ${formatDate(payslips[0].payrollRun.payDate)}` : undefined} tone="green" href="/my/payslips" icon={<Wallet size={18} />} />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-3">
@@ -134,7 +126,7 @@ export default async function EmployeeDashboard() {
           )}
         </Card>
 
-        <Card className="xl:col-span-2">
+        <Card className="xl:col-span-3">
           <CardHeader title="Recent timesheets" actions={<Link href="/my/timesheets" className="text-sm text-brand-600 hover:underline">View all</Link>} />
           {timesheets.length === 0 ? (
             <EmptyState title="No timesheets yet" action={<LinkButton href="/my/timesheets/new">+ Submit timesheet</LinkButton>} />
@@ -154,25 +146,6 @@ export default async function EmployeeDashboard() {
                 </tbody>
               </table>
             </div>
-          )}
-        </Card>
-
-        <Card>
-          <CardHeader title="Recent pay" actions={<Link href="/my/payslips" className="text-sm text-brand-600 hover:underline">All</Link>} />
-          {payslips.length === 0 ? (
-            <p className="p-5 text-sm text-slate-500">No pay statements yet.</p>
-          ) : (
-            <ul className="divide-y divide-slate-100">
-              {payslips.slice(0, 5).map((p) => (
-                <li key={p.id} className="flex items-center justify-between px-5 py-3 text-sm">
-                  <span>
-                    <span className="block font-medium text-slate-900">{formatMoney(p.grossPay)}</span>
-                    <span className="block text-xs text-slate-500">Paid {formatDate(p.payrollRun.payDate)}</span>
-                  </span>
-                  <a href={`/api/payslips/${p.id}/pdf`} target="_blank" className="text-brand-600 hover:underline">PDF</a>
-                </li>
-              ))}
-            </ul>
           )}
         </Card>
       </div>

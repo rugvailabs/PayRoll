@@ -9,7 +9,6 @@ import { emailLayout, esc, sendEmail } from "@/lib/email";
 import { deleteUpload, saveUpload, validateUpload } from "@/lib/files";
 import { dateToInput, eachDay, formatDate, formatMinutes, fullName, parseDate, parseHours, periodFor, str } from "@/lib/format";
 import { EDITABLE_STATUSES, inPlacement } from "@/lib/timesheets";
-import { rowsFromTimesheets } from "@/lib/payroll";
 
 export type TsState = { error?: string; ok?: string } | undefined;
 
@@ -203,7 +202,7 @@ export async function reviewTimesheetAction(_: TsState, fd: FormData): Promise<T
 
   if (decision === "reopen") {
     // The owning employee may only withdraw their own still-pending submission; an approver can also
-    // reopen one they already approved (as long as it hasn't been invoiced or run through payroll).
+    // reopen one they already approved (as long as it hasn't been invoiced).
     if (isOwner && !isApprover) {
       if (ts.status !== "SUBMITTED") return { error: "This timesheet has already been reviewed. Ask your admin to reopen it." };
     } else if (!isApprover) {
@@ -211,7 +210,7 @@ export async function reviewTimesheetAction(_: TsState, fd: FormData): Promise<T
     } else if (ts.status !== "APPROVED" && ts.status !== "SUBMITTED") {
       return { error: "Only submitted or approved timesheets can be reopened." };
     }
-    if (ts.invoiceId || ts.payslipId) return { error: "This timesheet is already on an invoice or payroll. Remove it there first." };
+    if (ts.invoiceId) return { error: "This timesheet is already on an invoice. Remove it there first." };
     await db.timesheet.update({
       where: { id },
       data: { status: "DRAFT", submittedAt: null, reviewedAt: null, reviewedById: null, reviewedByName: null },
@@ -302,56 +301,44 @@ export async function bulkApproveAction(fd: FormData) {
   redirect(`/timesheets?status=SUBMITTED&approved=${sheets.length}`);
 }
 
-/** Bulk "Raise": draft invoice per candidate + draft payroll run from the selected approved timesheets. */
+/** Bulk "Raise": a draft invoice per candidate from the selected approved timesheets. */
 export async function raiseAction(fd: FormData) {
   const user = await requireUser();
-  if (!can(user.role, "invoices.manage") || !can(user.role, "payroll.manage")) redirect("/timesheets?status=APPROVED&raiseError=permission");
+  if (!can(user.role, "invoices.manage")) redirect("/timesheets?status=APPROVED&raiseError=permission");
   const ids = fd.getAll("ids").map(String);
   if (!ids.length) redirect("/timesheets?status=APPROVED&raiseError=none");
   const { raiseFromTimesheets } = await import("@/lib/raise");
   let result;
   try {
-    result = await raiseFromTimesheets(user.organizationId, user.id, ids);
+    result = await raiseFromTimesheets(user.organizationId, ids);
   } catch (e) {
     redirect(`/timesheets?status=APPROVED&raiseError=${encodeURIComponent(e instanceof Error ? e.message : "failed")}`);
   }
-  await audit(user.organizationId, user.id, "RAISE", "Timesheet", undefined, `${result.invoices} invoice(s), ${result.payslips} payslip(s)`);
+  await audit(user.organizationId, user.id, "RAISE", "Timesheet", undefined, `${result.invoices} invoice(s)`);
   revalidatePath("/timesheets");
   revalidatePath("/invoices");
-  revalidatePath("/payroll");
-  redirect(`/invoices?status=DRAFT&raised=${result.invoices}&payslips=${result.payslips}${result.runId ? `&run=${result.runId}` : ""}`);
+  redirect(`/invoices?status=DRAFT&raised=${result.invoices}`);
 }
 
-/**
- * Pulls a timesheet back off an invoice (and payroll, if it's on one) so the employee can correct and
- * resubmit it — e.g. when a client disputes the hours after the invoice was raised. Blocked once money
- * has actually moved (a payment was recorded, or the payroll run is past draft).
- */
-export async function revokeInvoicedTimesheetAction(_: TsState, fd: FormData): Promise<TsState> {
-  const user = await requireUser();
-  if (!can(user.role, "invoices.manage") || !can(user.role, "timesheets.approve"))
-    return { error: "You do not have permission to do this." };
-  const oid = user.organizationId;
-  const id = String(fd.get("id"));
-  const note = str(fd.get("note"));
+type RevokeResult = { ok: true; invoiceDeleted: boolean; invoiceId: string } | { ok: false; error: string };
 
+/**
+ * Pulls one timesheet back off its invoice so the employee can correct and resubmit it — e.g. when a
+ * client disputes the hours after the invoice was raised. Blocked once a payment has been recorded.
+ * Shared by the single-timesheet action and the bulk "revoke selected invoices" action below.
+ */
+async function revokeOneTimesheet(oid: string, user: Awaited<ReturnType<typeof requireUser>>, id: string, note: string): Promise<RevokeResult> {
   const ts = await db.timesheet.findFirst({
     where: { id, organizationId: oid },
     include: { employee: true, placement: { include: { client: true } } },
   });
-  if (!ts) return { error: "Timesheet not found." };
-  if (!ts.invoiceId) return { error: "This timesheet is not on an invoice." };
+  if (!ts) return { ok: false, error: "Timesheet not found." };
+  if (!ts.invoiceId) return { ok: false, error: "This timesheet is not on an invoice." };
 
   const invoice = await db.invoice.findFirst({ where: { id: ts.invoiceId, organizationId: oid }, include: { lines: true } });
-  if (!invoice) return { error: "Invoice not found." };
+  if (!invoice) return { ok: false, error: "Invoice not found." };
   if (invoice.status === "PAID" || invoice.amountPaid > 0)
-    return { error: "This invoice already has a payment recorded. Remove the payment before revoking." };
-
-  const payslip = ts.payslipId
-    ? await db.payslip.findFirst({ where: { id: ts.payslipId }, include: { payrollRun: true } })
-    : null;
-  if (payslip && (payslip.status === "PAID" || payslip.payrollRun.status !== "DRAFT"))
-    return { error: "This timesheet is already on an approved or paid payroll run. Remove it there first." };
+    return { ok: false, error: "This invoice already has a payment recorded. Remove the payment before revoking." };
 
   const invoiceDeleted = await db.$transaction(async (tx) => {
     const remainingLines = invoice.lines.filter((l) => l.timesheetId !== id);
@@ -363,34 +350,10 @@ export async function revokeInvoicedTimesheetAction(_: TsState, fd: FormData): P
       await tx.invoice.update({ where: { id: invoice.id }, data: { subtotal: newTotal, total: newTotal } });
     }
 
-    if (payslip) {
-      const siblings = await tx.timesheet.findMany({
-        where: { payslipId: payslip.id, NOT: { id } },
-        include: { employee: true, placement: true },
-      });
-      if (siblings.length === 0) {
-        await tx.payslip.delete({ where: { id: payslip.id } });
-        const remainingSlips = await tx.payslip.count({ where: { payrollRunId: payslip.payrollRunId } });
-        if (remainingSlips === 0) await tx.payrollRun.delete({ where: { id: payslip.payrollRunId } });
-      } else {
-        const [row] = [...rowsFromTimesheets(siblings).values()];
-        const grossPay = row.regularPay + row.overtimePay + payslip.adjustments;
-        await tx.payslip.update({
-          where: { id: payslip.id },
-          data: {
-            regularMinutes: row.regularMinutes, overtimeMinutes: row.overtimeMinutes,
-            regularPay: row.regularPay, overtimePay: row.overtimePay, grossPay,
-          },
-        });
-      }
-      const agg = await tx.payslip.aggregate({ where: { payrollRunId: payslip.payrollRunId }, _sum: { grossPay: true } });
-      await tx.payrollRun.update({ where: { id: payslip.payrollRunId }, data: { totalGross: agg._sum.grossPay ?? 0 } }).catch(() => {});
-    }
-
     await tx.timesheet.update({
       where: { id },
       data: {
-        status: "DRAFT", invoiceId: null, payslipId: null,
+        status: "DRAFT", invoiceId: null,
         submittedAt: null, reviewedAt: null, reviewedById: null, reviewedByName: null,
         reviewNote: note,
       },
@@ -398,7 +361,7 @@ export async function revokeInvoicedTimesheetAction(_: TsState, fd: FormData): P
     return remainingLines.length === 0;
   });
 
-  await audit(oid, user.id, "REVOKE_FROM_INVOICE", "Timesheet", id, note ?? undefined);
+  await audit(oid, user.id, "REVOKE_FROM_INVOICE", "Timesheet", id, note || undefined);
 
   const period = `${formatDate(ts.periodStart)} – ${formatDate(ts.periodEnd)}`;
   if (ts.employee.userId) {
@@ -426,15 +389,59 @@ export async function revokeInvoicedTimesheetAction(_: TsState, fd: FormData): P
     ),
   });
 
+  return { ok: true, invoiceDeleted, invoiceId: invoice.id };
+}
+
+export async function revokeInvoicedTimesheetAction(_: TsState, fd: FormData): Promise<TsState> {
+  const user = await requireUser();
+  if (!can(user.role, "invoices.manage") || !can(user.role, "timesheets.approve"))
+    return { error: "You do not have permission to do this." };
+  const oid = user.organizationId;
+  const id = String(fd.get("id"));
+  const note = str(fd.get("note")) ?? "";
+
+  const result = await revokeOneTimesheet(oid, user, id, note);
+  if (!result.ok) return { error: result.error };
+
   revalidatePath("/timesheets");
   revalidatePath("/my/timesheets");
   revalidatePath("/invoices");
-  revalidatePath("/payroll");
-  if (payslip) revalidatePath(`/payroll/${payslip.payrollRunId}`);
-  if (invoiceDeleted) {
-    revalidatePath("/invoices");
-    redirect("/invoices?revoked=1");
-  }
-  revalidatePath(`/invoices/${invoice.id}`);
+  if (result.invoiceDeleted) redirect("/invoices?revoked=1");
+  revalidatePath(`/invoices/${result.invoiceId}`);
   return { ok: "Timesheet pulled back. The employee can now update and resubmit it." };
+}
+
+/**
+ * Bulk "Revoke selected" from the Invoices list: pulls every timesheet off each selected invoice,
+ * returning them to Draft. Invoices that are VOID, PAID or have a payment recorded are skipped.
+ */
+export async function bulkRevokeInvoicesAction(fd: FormData) {
+  const user = await requireUser();
+  if (!can(user.role, "invoices.manage") || !can(user.role, "timesheets.approve")) redirect("/invoices?revokeError=permission");
+  const oid = user.organizationId;
+  const ids = fd.getAll("ids").map(String);
+  if (!ids.length) redirect("/invoices?revokeError=none");
+
+  const invoices = await db.invoice.findMany({
+    where: { id: { in: ids }, organizationId: oid },
+    include: { timesheets: { select: { id: true } } },
+  });
+
+  let revoked = 0;
+  let skipped = 0;
+  for (const inv of invoices) {
+    if (inv.status === "VOID" || inv.status === "PAID" || inv.amountPaid > 0) {
+      skipped++;
+      continue;
+    }
+    for (const t of inv.timesheets) {
+      const result = await revokeOneTimesheet(oid, user, t.id, "Bulk revoked by admin");
+      if (result.ok) revoked++;
+    }
+  }
+
+  revalidatePath("/timesheets");
+  revalidatePath("/my/timesheets");
+  revalidatePath("/invoices");
+  redirect(`/invoices?bulkRevoked=${revoked}${skipped ? `&bulkSkipped=${skipped}` : ""}`);
 }

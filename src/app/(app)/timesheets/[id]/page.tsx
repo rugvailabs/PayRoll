@@ -51,8 +51,8 @@ export default async function TimesheetPage({
         <ReviewPanel
           id={ts.id}
           status={ts.status}
-          locked={!!(ts.invoiceId || ts.payslipId)}
-          canRaise={can(user.role, "invoices.manage") && can(user.role, "payroll.manage")}
+          locked={!!ts.invoiceId}
+          canRaise={can(user.role, "invoices.manage")}
         />
       )}
       <TimesheetEditor

@@ -19,8 +19,7 @@ export default async function TimesheetsPage({
   const user = await requirePermission("timesheets.approve");
   const oid = user.organizationId;
   const { status = "SUBMITTED", client = "", employee = "", from = "", to = "", approved, raiseError } = await searchParams;
-  const canRaise = can(user.role, "invoices.manage") && can(user.role, "payroll.manage");
-  const canAct = status === "SUBMITTED" || (status === "APPROVED" && canRaise);
+  const canRaise = can(user.role, "invoices.manage");
   const periodStart = monthRangeFilter(from, to);
 
   const [counts, clients, employees] = await Promise.all([
@@ -73,7 +72,6 @@ export default async function TimesheetsPage({
             employee: true,
             placement: { include: { client: true } },
             invoice: { select: { id: true, invoiceNumber: true, status: true } },
-            payslip: { select: { payrollRunId: true, status: true } },
             _count: { select: { attachments: true } },
           },
           orderBy: [{ submittedAt: "desc" }, { periodStart: "desc" }],
@@ -84,21 +82,21 @@ export default async function TimesheetsPage({
     <>
       <PageHeader
         title="Timesheets"
-        subtitle="Review submitted timesheets and approve them for invoicing and payroll."
+        subtitle="Review submitted timesheets and approve them for invoicing."
         actions={<LinkButton href="/timesheets/new" variant="secondary">+ Enter timesheet</LinkButton>}
       />
       {approved && <div className="mb-4"><Alert tone="success">{approved} timesheet(s) approved.</Alert></div>}
       {raiseError && (
         <div className="mb-4">
           <Alert tone="error">
-            {raiseError === "none" ? "Select at least one approved timesheet to raise." : raiseError === "permission" ? "You need invoice and payroll access to raise." : raiseError}
+            {raiseError === "none" ? "Select at least one approved timesheet to raise." : raiseError === "permission" ? "You need invoice access to raise." : raiseError}
           </Alert>
         </div>
       )}
       {status === "APPROVED" && canRaise && (
         <div className="mb-4">
           <Alert tone="info">
-            Select approved timesheets and click <b>Raise invoices &amp; payroll</b>. This creates a <b>draft invoice per candidate</b> and a <b>draft payroll run</b>.
+            Select approved timesheets and click <b>Raise invoices</b>. This creates a <b>draft invoice per candidate</b>.
             Nothing is emailed until you review the drafts and send them from Invoices.
           </Alert>
         </div>
@@ -172,15 +170,14 @@ export default async function TimesheetsPage({
                     <th className="text-right">Total hours</th><th className="text-right">Billable hours</th>
                     <th>Status</th><th>Client</th><th>Frequency</th><th>Employee ID</th><th>Files</th>
                     <th>View</th><th>Download</th>
-                    {status === "APPROVED" && <><th>Invoice</th><th>Payroll</th></>}
+                    {status === "APPROVED" && <th>Invoice</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {timesheets.map((t) => (
                     <tr key={t.id}>
                       <td>
-                        <input type="checkbox" name="ids" value={t.id} className="h-4 w-4" aria-label="Select"
-                          disabled={status === "APPROVED" && canAct && !!t.invoiceId && !!t.payslipId} />
+                        <input type="checkbox" name="ids" value={t.id} className="h-4 w-4" aria-label="Select" />
                       </td>
                       <td><Link href={`/timesheets/${t.id}`} className="font-medium text-slate-900 hover:text-brand-600">{fullName(t.employee)}</Link></td>
                       <td>{formatDate(t.periodStart)}</td>
@@ -196,20 +193,13 @@ export default async function TimesheetsPage({
                       <td><Link href={`/timesheets/${t.id}`} className="text-brand-600 hover:underline">View</Link></td>
                       <td><a href={`/api/timesheets/${t.id}/download`} className="text-brand-600 hover:underline">Download</a></td>
                       {status === "APPROVED" && (
-                        <>
-                          <td>
-                            {t.invoice ? (
-                              <Link href={`/invoices/${t.invoice.id}`} className="inline-flex items-center gap-1.5 font-medium text-brand-600 hover:underline">
-                                {t.invoice.invoiceNumber} <Badge status={t.invoice.status} />
-                              </Link>
-                            ) : <span className="text-xs font-medium text-amber-700">Not invoiced</span>}
-                          </td>
-                          <td>
-                            {t.payslip ? (
-                              <Link href={`/payroll/${t.payslip.payrollRunId}`} className="hover:underline"><Badge status={t.payslip.status} /></Link>
-                            ) : <span className="text-xs font-medium text-amber-700">Not on payroll</span>}
-                          </td>
-                        </>
+                        <td>
+                          {t.invoice ? (
+                            <Link href={`/invoices/${t.invoice.id}`} className="inline-flex items-center gap-1.5 font-medium text-brand-600 hover:underline">
+                              {t.invoice.invoiceNumber} <Badge status={t.invoice.status} />
+                            </Link>
+                          ) : <span className="text-xs font-medium text-amber-700">Not invoiced</span>}
+                        </td>
                       )}
                     </tr>
                   ))}
@@ -218,14 +208,15 @@ export default async function TimesheetsPage({
             </div>
             <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-b-xl border-t border-slate-200 bg-white/90 p-4 backdrop-blur">
               <p className="text-xs text-slate-500">
-                {status === "APPROVED" && canRaise ? "Rows already invoiced and on payroll can't be selected." : "Select rows to download them together as a ZIP."}
+                Select rows to download them together as a ZIP.
+                {status === "APPROVED" && canRaise && " Already-invoiced rows are skipped when raising invoices."}
               </p>
               <div className="flex flex-wrap gap-2">
                 <DownloadSelected href="/api/export/timesheets-zip" className={buttonClass("secondary")}>
                   <FileArchive size={16} /> Download selected (ZIP)
                 </DownloadSelected>
-                {status === "SUBMITTED" && <SubmitButton variant="success" pendingText="Approving…">Approve selected</SubmitButton>}
-                {status === "APPROVED" && canRaise && <SubmitButton pendingText="Raising…">Raise invoices &amp; payroll</SubmitButton>}
+                {status === "SUBMITTED" && <SubmitButton variant="success" pendingText="Approving…" confirm="Approve all selected timesheets?">Approve selected</SubmitButton>}
+                {status === "APPROVED" && canRaise && <SubmitButton pendingText="Raising…" confirm="Raise invoices for the selected timesheets?">Raise invoices</SubmitButton>}
               </div>
             </div>
           </form>

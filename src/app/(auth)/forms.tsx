@@ -14,8 +14,8 @@ import {
 } from "./actions";
 
 const PORTALS = [
-  { key: "admin", label: "Admin", title: "Admin & staff sign in", hint: "Manage employees, clients, timesheets, invoices and payroll." },
-  { key: "employee", label: "Employee", title: "Employee sign in", hint: "Submit timesheets and download your pay statements." },
+  { key: "admin", label: "Admin", title: "Admin & staff sign in", hint: "Manage employees, clients, timesheets and invoices." },
+  { key: "employee", label: "Employee", title: "Employee sign in", hint: "Submit timesheets for approval." },
 ] as const;
 
 export function LoginForm({ next, initialPortal, inactive }: { next?: string; initialPortal?: string; inactive?: boolean }) {

@@ -1,22 +1,29 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Ban, Mail, UserX } from "lucide-react";
 import { Alert, Avatar, Badge, Card, EmptyState, LinkButton, PageHeader, Tabs } from "@/components/ui";
+import { SubmitButton } from "@/components/ui/client";
+import { SelectAll } from "@/components/select-all";
 import { can, requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formatDate, fullName } from "@/lib/format";
 import { employmentTypeLabel } from "@/lib/options";
 import type { Prisma } from "@prisma/client";
+import { bulkDisableLoginAction, bulkResendInviteAction, bulkTerminateAction } from "./actions";
 
 export const metadata: Metadata = { title: "Employees" };
 
-export default async function EmployeesPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ q?: string; status?: string; client?: string; removed?: string }>;
-}) {
+type SP = {
+  q?: string; status?: string; client?: string; removed?: string;
+  bulkInvited?: string; bulkDisabled?: string; bulkTerminated?: string; bulkSkipped?: string; bulkError?: string;
+};
+
+export default async function EmployeesPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requirePermission("employees.view");
   const oid = user.organizationId;
-  const { q = "", status = "ACTIVE", client = "", removed } = await searchParams;
+  const sp = await searchParams;
+  const { q = "", status = "ACTIVE", client = "", removed } = sp;
+  const canManage = can(user.role, "employees.manage");
 
   const where: Prisma.EmployeeWhereInput = { organizationId: oid };
   if (status !== "ALL") where.status = status;
@@ -57,6 +64,33 @@ export default async function EmployeesPage({
         actions={can(user.role, "employees.manage") && <LinkButton href="/employees/new">+ Add employee</LinkButton>}
       />
       {removed && <div className="mb-4"><Alert tone="success">Employee removed.</Alert></div>}
+      {sp.bulkInvited !== undefined && (
+        <div className="mb-4">
+          <Alert tone="success">
+            Resent the invite email to <b>{sp.bulkInvited}</b> employee(s).
+            {sp.bulkSkipped && ` ${sp.bulkSkipped} skipped (no active login).`}
+          </Alert>
+        </div>
+      )}
+      {sp.bulkDisabled !== undefined && (
+        <div className="mb-4">
+          <Alert tone="success">
+            Disabled login for <b>{sp.bulkDisabled}</b> employee(s).
+            {sp.bulkSkipped && ` ${sp.bulkSkipped} skipped (your own login or already disabled).`}
+          </Alert>
+        </div>
+      )}
+      {sp.bulkTerminated !== undefined && (
+        <div className="mb-4">
+          <Alert tone="success">
+            Terminated <b>{sp.bulkTerminated}</b> employee(s) and disabled their login.
+            {sp.bulkSkipped && ` ${sp.bulkSkipped} skipped (your own record or already terminated).`}
+          </Alert>
+        </div>
+      )}
+      {sp.bulkError && (
+        <div className="mb-4"><Alert tone="error">Select at least one employee first.</Alert></div>
+      )}
       <Tabs
         active={status}
         tabs={[
@@ -88,54 +122,92 @@ export default async function EmployeesPage({
             action={can(user.role, "employees.manage") && !q && <LinkButton href="/employees/new">+ Add employee</LinkButton>}
           />
         ) : (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Employee</th>
-                  <th>Employee ID</th>
-                  <th>Job title</th>
-                  <th>Type</th>
-                  <th>Current client</th>
-                  <th>Joined</th>
-                  <th>Portal login</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {employees.map((e) => (
-                  <tr key={e.id}>
-                    <td>
-                      <Link href={`/employees/${e.id}`} className="flex items-center gap-3">
-                        <Avatar name={fullName(e)} size="sm" />
-                        <span>
-                          <span className="block font-medium text-slate-900 hover:text-brand-600">{fullName(e)}</span>
-                          <span className="block text-xs text-slate-500">{e.email}</span>
-                        </span>
-                      </Link>
-                    </td>
-                    <td className="font-mono text-xs">{e.employeeCode}</td>
-                    <td>{e.jobTitle?.name ?? "—"}</td>
-                    <td>{employmentTypeLabel(e.employmentType)}</td>
-                    <td>{e.placements.map((p) => p.client.name).join(", ") || <span className="text-slate-400">Bench</span>}</td>
-                    <td>{formatDate(e.dateOfJoining)}</td>
-                    <td>
-                      {!e.user ? (
-                        <span className="text-xs text-slate-400">No login</span>
-                      ) : !e.user.isActive ? (
-                        <Badge status="INACTIVE">Disabled</Badge>
-                      ) : e.user.lastLoginAt ? (
-                        <Badge status="ACTIVE">Active</Badge>
-                      ) : (
-                        <Badge status="SENT">Invited</Badge>
-                      )}
-                    </td>
-                    <td><Badge status={e.status} /></td>
+          <form action={bulkResendInviteAction}>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    {canManage && <th className="w-8"><SelectAll /></th>}
+                    <th>Employee</th>
+                    <th>Employee ID</th>
+                    <th>Job title</th>
+                    <th>Type</th>
+                    <th>Current client</th>
+                    <th>Joined</th>
+                    <th>Portal login</th>
+                    <th>Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {employees.map((e) => (
+                    <tr key={e.id}>
+                      {canManage && (
+                        <td><input type="checkbox" name="ids" value={e.id} className="h-4 w-4" aria-label={`Select ${fullName(e)}`} /></td>
+                      )}
+                      <td>
+                        <Link href={`/employees/${e.id}`} className="flex items-center gap-3">
+                          <Avatar name={fullName(e)} size="sm" />
+                          <span>
+                            <span className="block font-medium text-slate-900 hover:text-brand-600">{fullName(e)}</span>
+                            <span className="block text-xs text-slate-500">{e.email}</span>
+                          </span>
+                        </Link>
+                      </td>
+                      <td className="font-mono text-xs">{e.employeeCode}</td>
+                      <td>{e.jobTitle?.name ?? "—"}</td>
+                      <td>{employmentTypeLabel(e.employmentType)}</td>
+                      <td>{e.placements.map((p) => p.client.name).join(", ") || <span className="text-slate-400">Bench</span>}</td>
+                      <td>{formatDate(e.dateOfJoining)}</td>
+                      <td>
+                        {!e.user ? (
+                          <span className="text-xs text-slate-400">No login</span>
+                        ) : !e.user.isActive ? (
+                          <Badge status="INACTIVE">Disabled</Badge>
+                        ) : e.user.lastLoginAt ? (
+                          <Badge status="ACTIVE">Active</Badge>
+                        ) : (
+                          <Badge status="SENT">Invited</Badge>
+                        )}
+                      </td>
+                      <td><Badge status={e.status} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {canManage && status !== "TERMINATED" && (
+              <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-b-xl border-t border-slate-200 bg-white/90 p-4 backdrop-blur">
+                <p className="text-xs text-slate-500">
+                  {employees.length} employee(s). Select rows to resend their invite, disable their login, or terminate them.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <SubmitButton
+                    variant="secondary"
+                    pendingText="Sending…"
+                    confirm="Resend the invite email to the selected employees?"
+                  >
+                    <Mail size={16} /> Resend invite
+                  </SubmitButton>
+                  <SubmitButton
+                    variant="secondary"
+                    formAction={bulkDisableLoginAction}
+                    pendingText="Disabling…"
+                    confirm="Disable login for the selected employees?"
+                  >
+                    <Ban size={16} /> Disable login
+                  </SubmitButton>
+                  <SubmitButton
+                    variant="danger"
+                    formAction={bulkTerminateAction}
+                    pendingText="Terminating…"
+                    confirm="Terminate the selected employees? Their login will be disabled and their status set to Terminated."
+                  >
+                    <UserX size={16} /> Terminate
+                  </SubmitButton>
+                </div>
+              </div>
+            )}
+          </form>
         )}
       </Card>
     </>

@@ -29,14 +29,14 @@ export function ReviewPanel({ id, status, locked, canRaise }: { id: string; stat
           <>
             <textarea name="reviewNote" placeholder="Note to employee (required when rejecting)" className="control min-h-16" />
             <div className="flex flex-wrap gap-2">
-              <SubmitButton active={clickedDecision === "approve"} onClick={(e) => submitWithDecision(e, "approve")} variant="success" pendingText="Approving…">Approve</SubmitButton>
-              <SubmitButton active={clickedDecision === "reject"} onClick={(e) => submitWithDecision(e, "reject")} variant="danger" pendingText="Rejecting…">Reject</SubmitButton>
+              <SubmitButton active={clickedDecision === "approve"} onClick={(e) => submitWithDecision(e, "approve")} variant="success" pendingText="Approving…" confirm="Approve this timesheet?">Approve</SubmitButton>
+              <SubmitButton active={clickedDecision === "reject"} onClick={(e) => submitWithDecision(e, "reject")} variant="danger" pendingText="Rejecting…" confirm="Reject this timesheet? The employee will need to fix and resubmit it.">Reject</SubmitButton>
             </div>
           </>
         )}
         {status === "APPROVED" && (
           locked ? (
-            <p className="text-sm text-slate-600">Approved and already included on an invoice or payroll.</p>
+            <p className="text-sm text-slate-600">Approved and already included on an invoice.</p>
           ) : (
             <div className="flex items-center justify-between gap-3">
               <p className="text-sm text-slate-600">Approved. Ready to invoice and pay.</p>
@@ -48,7 +48,7 @@ export function ReviewPanel({ id, status, locked, canRaise }: { id: string; stat
       {status === "APPROVED" && !locked && canRaise && (
         <form action={raiseAction} className="border-t border-slate-100 px-5 py-4">
           <input type="hidden" name="ids" value={id} />
-          <SubmitButton className="w-full" pendingText="Raising…">Raise invoice &amp; payroll</SubmitButton>
+          <SubmitButton className="w-full" pendingText="Raising…" confirm="Raise an invoice for this timesheet?">Raise invoice</SubmitButton>
         </form>
       )}
     </Card>

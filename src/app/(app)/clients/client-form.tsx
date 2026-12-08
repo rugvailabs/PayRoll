@@ -37,7 +37,7 @@ export function ClientForm({ defaults = {} }: { defaults?: Record<string, string
           <TextField label="ZIP" name="zip" defaultValue={d("zip")} />
         </FormSection>
 
-        <FormSection title="Billing" description="Invoices, payroll documents and payment reminders are sent here.">
+        <FormSection title="Billing" description="Invoices and payment reminders are sent here.">
           <TextField label="Billing contact name" name="billingContactName" defaultValue={d("billingContactName")} />
           <TextField label="Billing email" name="billingEmail" type="email" required defaultValue={d("billingEmail")} error={fe.billingEmail} />
           <TextField label="CC emails" name="billingCcEmails" defaultValue={d("billingCcEmails")} error={fe.billingCcEmails}

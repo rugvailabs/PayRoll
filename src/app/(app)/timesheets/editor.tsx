@@ -154,9 +154,9 @@ export function TimesheetEditor({
             <div className="flex flex-wrap justify-end gap-2 rounded-b-xl border-t border-slate-100 bg-slate-50 px-5 py-4">
               <SubmitButton active={clickedIntent === "save"} onClick={(e) => submitWithIntent(e, "save")} variant="warning">Save draft</SubmitButton>
               {canApprove ? (
-                <SubmitButton active={clickedIntent === "approve"} onClick={(e) => submitWithIntent(e, "approve")} variant="success" pendingText="Approving…">Save &amp; approve</SubmitButton>
+                <SubmitButton active={clickedIntent === "approve"} onClick={(e) => submitWithIntent(e, "approve")} variant="success" pendingText="Approving…" confirm="Save and approve this timesheet?">Save &amp; approve</SubmitButton>
               ) : (
-                <SubmitButton active={clickedIntent === "submit"} onClick={(e) => submitWithIntent(e, "submit")} variant="success" pendingText="Submitting…">Submit for approval</SubmitButton>
+                <SubmitButton active={clickedIntent === "submit"} onClick={(e) => submitWithIntent(e, "submit")} variant="success" pendingText="Submitting…" confirm="Submit this timesheet for approval? You won't be able to edit it until it's reviewed.">Submit for approval</SubmitButton>
               )}
             </div>
           )}

@@ -6,7 +6,7 @@ const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: { default: "PayFlow", template: "%s · PayFlow" },
-  description: "Timesheets, payroll and client billing for staffing organizations",
+  description: "Timesheets, client billing and receivables tracking for staffing organizations",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

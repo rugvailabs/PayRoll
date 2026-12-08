@@ -3,7 +3,7 @@ import { can } from "@/lib/auth";
 import { routeUser } from "@/lib/route-auth";
 import { buildTimesheetPdf } from "@/lib/documents";
 
-/** Timesheet PDF: staff with timesheet/invoice/payroll access, the employee who owns it, or the client it belongs to. */
+/** Timesheet PDF: staff with timesheet or invoice access, the employee who owns it, or the client it belongs to. */
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const user = await routeUser();
   if (!user) return new Response("Unauthorized", { status: 401 });
@@ -16,7 +16,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const allowed =
     can(user.role, "timesheets.approve") ||
     can(user.role, "invoices.manage") ||
-    can(user.role, "payroll.manage") ||
     ts.employee.userId === user.id ||
     (user.role === "CLIENT" && user.clientId === ts.placement.clientId && ts.status !== "DRAFT");
   if (!allowed) return new Response("Forbidden", { status: 403 });

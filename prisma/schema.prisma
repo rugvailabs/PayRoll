@@ -56,8 +56,6 @@ model Organization {
   timesheets    Timesheet[]
   invoices      Invoice[]
   payments      Payment[]
-  payrollRuns   PayrollRun[]
-  payslips      Payslip[]
   notifications Notification[]
   emailLogs     EmailLog[]
   auditLogs     AuditLog[]
@@ -170,7 +168,6 @@ model Employee {
 
   placements        Placement[]
   timesheets        Timesheet[]
-  payslips          Payslip[]
 
   @@unique([organizationId, employeeCode])
   @@index([organizationId, status])
@@ -266,8 +263,6 @@ model Timesheet {
   reviewedByName String?   // who approved/rejected (staff or client contact)
   invoiceId      String?
   invoice        Invoice?  @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
-  payslipId      String?
-  payslip        Payslip?  @relation(fields: [payslipId], references: [id], onDelete: SetNull)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
@@ -360,46 +355,6 @@ model Payment {
   notes          String?
   recordedById   String
   createdAt      DateTime @default(now())
-}
-
-model PayrollRun {
-  id             String   @id @default(cuid())
-  organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  periodStart    DateTime
-  periodEnd      DateTime
-  payDate        DateTime
-  status         String   @default("DRAFT") // DRAFT | APPROVED | PAID
-  totalGross     Int      @default(0)
-  notes          String?
-  createdById    String
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
-
-  payslips       Payslip[]
-}
-
-model Payslip {
-  id             String     @id @default(cuid())
-  organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  payrollRunId   String
-  payrollRun     PayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
-  employeeId     String
-  employee       Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  regularMinutes Int        @default(0)
-  overtimeMinutes Int       @default(0)
-  regularPay     Int        @default(0)
-  overtimePay    Int        @default(0)
-  adjustments    Int        @default(0)
-  grossPay       Int        @default(0)
-  status         String     @default("DRAFT") // DRAFT | PAID
-  paidAt         DateTime?
-  createdAt      DateTime   @default(now())
-
-  timesheets     Timesheet[]
-
-  @@unique([payrollRunId, employeeId])
 }
 
 model Notification {

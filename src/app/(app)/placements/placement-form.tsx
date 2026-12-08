@@ -51,7 +51,7 @@ export function PlacementForm({
           <SelectField label="Status" name="status" placeholder={false} defaultValue={d("status") || "ACTIVE"}
             options={[{ value: "ACTIVE", label: "Active" }, { value: "ENDED", label: "Ended" }]} />
         </FormSection>
-        <FormSection title="Rates (USD / hour)" description="Bill rate is invoiced to the client. Pay rate is used for payroll.">
+        <FormSection title="Rates (USD / hour)" description="Bill rate is invoiced to the client. Pay rate is the candidate's compensation for this placement.">
           <TextField label="Bill rate" name="billRate" inputMode="decimal" required placeholder="0.00" value={bill}
             onChange={(e) => setBill(e.target.value)} error={fe.billRate} />
           <TextField label="Pay rate" name="payRate" inputMode="decimal" required placeholder="0.00" value={pay}

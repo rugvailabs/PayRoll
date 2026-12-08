@@ -33,8 +33,8 @@ export function ClientReviewForm({ id }: { id: string }) {
         {state?.error && <Alert tone="error">{state.error}</Alert>}
         <textarea name="reviewNote" placeholder="Comment (required if rejecting)" className="control min-h-16" />
         <div className="flex flex-wrap gap-2">
-          <SubmitButton active={clickedDecision === "approve"} onClick={(e) => submitWithDecision(e, "approve")} variant="success" pendingText="Approving…">Approve hours</SubmitButton>
-          <SubmitButton active={clickedDecision === "reject"} onClick={(e) => submitWithDecision(e, "reject")} variant="danger" pendingText="Rejecting…">Reject</SubmitButton>
+          <SubmitButton active={clickedDecision === "approve"} onClick={(e) => submitWithDecision(e, "approve")} variant="success" pendingText="Approving…" confirm="Approve these hours? This confirms them for billing.">Approve hours</SubmitButton>
+          <SubmitButton active={clickedDecision === "reject"} onClick={(e) => submitWithDecision(e, "reject")} variant="danger" pendingText="Rejecting…" confirm="Reject these hours? Add a comment so the employee knows what to fix.">Reject</SubmitButton>
         </div>
       </form>
     </Card>

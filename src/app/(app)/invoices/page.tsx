@@ -1,25 +1,30 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Download, FileArchive, Send } from "lucide-react";
+import { Download, FileArchive, RotateCcw, Send } from "lucide-react";
 import { Alert, Badge, buttonClass, Card, EmptyState, LinkButton, PageHeader, Tabs, Toolbar } from "@/components/ui";
 import { SubmitButton } from "@/components/ui/client";
 import { DownloadSelected, SelectAll } from "@/components/select-all";
-import { requirePermission } from "@/lib/auth";
+import { can, requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formatDate, formatMoney, fullName, todayUtc } from "@/lib/format";
 import { balanceOf, candidateNames, daysOverdue, displayStatus } from "@/lib/finance";
 import { invoiceWhere } from "@/lib/invoice-query";
+import { bulkRevokeInvoicesAction } from "@/app/(app)/timesheets/actions";
 import { sendInvoicesAction } from "./actions";
 
 export const metadata: Metadata = { title: "Invoices" };
 
-type SP = { status?: string; q?: string; candidate?: string; client?: string; from?: string; to?: string; raised?: string; payslips?: string; run?: string; sent?: string; failed?: string; revoked?: string };
+type SP = {
+  status?: string; q?: string; candidate?: string; client?: string; from?: string; to?: string;
+  raised?: string; sent?: string; failed?: string; revoked?: string; bulkRevoked?: string; bulkSkipped?: string; revokeError?: string;
+};
 
 export default async function InvoicesPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requirePermission("invoices.manage");
   const oid = user.organizationId;
   const sp = await searchParams;
   const { status = "OPEN", q = "", candidate = "", client = "", from = "", to = "" } = sp;
+  const canRevoke = can(user.role, "timesheets.approve") && status !== "PAID" && status !== "VOID";
   const today = todayUtc();
 
   const [invoices, candidates, clients, draftCount] = await Promise.all([
@@ -57,9 +62,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
       {sp.raised !== undefined && (
         <div className="mb-4">
           <Alert tone="success">
-            Raised <b>{sp.raised}</b> draft invoice(s)
-            {sp.payslips && Number(sp.payslips) > 0 && <> and a draft payroll run with <b>{sp.payslips}</b> payslip(s) (<Link href={`/payroll/${sp.run}`} className="font-semibold underline">review payroll</Link>)</>}.
-            Recheck the drafts below, then select them and click <b>Send to clients</b>.
+            Raised <b>{sp.raised}</b> draft invoice(s). Recheck the drafts below, then select them and click <b>Send to clients</b>.
           </Alert>
         </div>
       )}
@@ -74,6 +77,21 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
       {sp.revoked && (
         <div className="mb-4">
           <Alert tone="success">Timesheet revoked. That was the invoice's only line, so the invoice was removed. The employee can now update and resubmit it.</Alert>
+        </div>
+      )}
+      {sp.bulkRevoked !== undefined && (
+        <div className="mb-4">
+          <Alert tone="success">
+            Revoked <b>{sp.bulkRevoked}</b> timesheet(s) from the selected invoices. The employees can now update and resubmit them.
+            {sp.bulkSkipped && ` ${sp.bulkSkipped} invoice(s) were skipped (void, paid, or already have a payment recorded).`}
+          </Alert>
+        </div>
+      )}
+      {sp.revokeError && (
+        <div className="mb-4">
+          <Alert tone="error">
+            {sp.revokeError === "none" ? "Select at least one invoice to revoke." : "You need invoice and timesheet-approval access to revoke."}
+          </Alert>
         </div>
       )}
 
@@ -157,13 +175,26 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
               </table>
             </div>
             <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-b-xl border-t border-slate-200 bg-white/90 p-4 backdrop-blur">
-              <p className="text-xs text-slate-500">{invoices.length} invoice(s). Select rows to download their PDFs{isDraft ? " or send them" : ""}.</p>
+              <p className="text-xs text-slate-500">
+                {invoices.length} invoice(s). Select rows to download their PDFs{isDraft ? " or send them" : ""}
+                {canRevoke ? ", or revoke them to pull their timesheets back for correction." : "."}
+              </p>
               <div className="flex flex-wrap gap-2">
                 <DownloadSelected href="/api/export/invoices-zip" className={buttonClass("secondary")}>
                   <FileArchive size={16} /> Download PDFs (ZIP)
                 </DownloadSelected>
+                {canRevoke && (
+                  <SubmitButton
+                    variant="danger"
+                    formAction={bulkRevokeInvoicesAction}
+                    pendingText="Revoking…"
+                    confirm="Revoke the selected invoices? Every timesheet on them returns to Draft for the employee to correct and resubmit."
+                  >
+                    <RotateCcw size={16} /> Revoke selected
+                  </SubmitButton>
+                )}
                 {isDraft && (
-                  <SubmitButton pendingText="Sending…"><Send size={16} /> Send to clients</SubmitButton>
+                  <SubmitButton pendingText="Sending…" confirm="Email the selected invoice(s) to their clients?"><Send size={16} /> Send to clients</SubmitButton>
                 )}
               </div>
             </div>

@@ -20,7 +20,6 @@ export async function GET(req: Request) {
     (t) =>
       can(user.role, "timesheets.approve") ||
       can(user.role, "invoices.manage") ||
-      can(user.role, "payroll.manage") ||
       t.employee.userId === user.id ||
       (user.role === "CLIENT" && user.clientId === t.placement.clientId && t.status !== "DRAFT"),
   );

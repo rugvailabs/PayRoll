@@ -59,12 +59,12 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           <div className="max-w-md">
             <h2 className="text-[32px] font-semibold leading-[1.15] tracking-tight">{APP_TAGLINE}</h2>
             <p className="mt-3 text-[15px] leading-relaxed text-slate-400">
-              The back office for staffing teams: onboard consultants, approve client timesheets, bill clients and run payroll.
+              The back office for staffing teams: onboard consultants, approve client timesheets and bill clients.
             </p>
           </div>
           <Preview />
           <ul className="grid max-w-md grid-cols-2 gap-x-6 gap-y-2.5 text-[13px] text-slate-300">
-            {["Client-approved timesheets", "Invoices & payment aging", "Payroll & pay statements", "Automatic payment alerts"].map((t) => (
+            {["Client-approved timesheets", "Invoices & payment aging", "Receivables tracking", "Automatic payment alerts"].map((t) => (
               <li key={t} className="flex items-center gap-2">
                 <CheckCircle2 size={15} className="shrink-0 text-brand-300" /> {t}
               </li>

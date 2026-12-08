@@ -1,7 +1,7 @@
 "use client";
 
-import { useFormStatus } from "react-dom";
-import { useState, type ComponentProps } from "react";
+import { createPortal, useFormStatus } from "react-dom";
+import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { buttonClass, cn, Field } from "./index";
 
@@ -70,8 +70,18 @@ export function SubmitButton({
   const { pending } = useFormStatus();
   const showPending = pending && active !== false;
   const [armed, setArmed] = useState(false);
+  const [formId, setFormId] = useState<string | undefined>(undefined);
+  const wasPending = useRef(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const autoId = useId();
   const cls = cn(buttonClass(variant, size), className);
   const spinner = <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />;
+
+  // Once a confirmed submission finishes (success or error), close the popup automatically.
+  useEffect(() => {
+    if (wasPending.current && !pending) setArmed(false);
+    wasPending.current = pending;
+  }, [pending]);
 
   if (!confirm) {
     return (
@@ -81,25 +91,46 @@ export function SubmitButton({
       </button>
     );
   }
-  if (!armed) {
-    return (
-      <button type="button" className={cls} onClick={() => setArmed(true)}>
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={cls}
+        disabled={props.disabled}
+        onClick={() => {
+          // The portal below renders outside the <form>'s DOM subtree, so the Confirm button
+          // can't submit it via ancestry — give the form a stable id and reference it with
+          // `form={id}`, which keeps it a real native submitter (formAction overrides included).
+          const form = triggerRef.current?.closest("form");
+          if (form && !form.id) form.id = `sb-${autoId}`;
+          setFormId(form?.id);
+          setArmed(true);
+        }}
+      >
         {children}
       </button>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-2">
-      {!showPending && <span className="text-xs text-slate-600">{confirm}</span>}
-      <button type="submit" disabled={pending || props.disabled} className={cls} {...props}>
-        {showPending && spinner}
-        {showPending ? pendingText : "Confirm"}
-      </button>
-      {!showPending && (
-        <button type="button" className={buttonClass("ghost", size)} onClick={() => setArmed(false)}>
-          Cancel
-        </button>
-      )}
-    </span>
+      {armed &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+            onClick={() => setArmed(false)}
+          >
+            <div className="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+              <p className="text-sm text-slate-700">{confirm}</p>
+              <div className="mt-4 flex justify-end gap-2">
+                <button type="button" className={buttonClass("ghost", size)} onClick={() => setArmed(false)}>
+                  Cancel
+                </button>
+                <button {...props} form={formId} type="submit" disabled={pending || props.disabled} className={cls}>
+                  {showPending && spinner}
+                  {showPending ? pendingText : "Confirm"}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }

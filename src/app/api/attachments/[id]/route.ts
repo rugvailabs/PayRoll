@@ -20,7 +20,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const isOwner = att.timesheet.employee.userId === user.id;
   const r = user.role as Role;
   const isClientViewer = r === "CLIENT" && !!user.clientId && att.timesheet.placement.clientId === user.clientId && att.timesheet.status !== "DRAFT";
-  if (!isOwner && !isClientViewer && !can(r, "timesheets.approve") && !can(r, "invoices.manage") && !can(r, "payroll.manage"))
+  if (!isOwner && !isClientViewer && !can(r, "timesheets.approve") && !can(r, "invoices.manage"))
     return new NextResponse("Forbidden", { status: 403 });
 
   const download = new URL(req.url).searchParams.get("download");

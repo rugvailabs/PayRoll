@@ -36,24 +36,15 @@ export default async function EmployeePage({
   const manage = can(user.role, "employees.manage");
   const name = fullName(e);
 
-  const [timesheets, payslips] = await Promise.all([
+  const timesheets =
     tab === "timesheets"
-      ? db.timesheet.findMany({
+      ? await db.timesheet.findMany({
           where: { employeeId: id, organizationId: user.organizationId },
           include: { placement: { include: { client: true } } },
           orderBy: { periodStart: "desc" },
           take: 100,
         })
-      : [],
-    tab === "pay"
-      ? db.payslip.findMany({
-          where: { employeeId: id, organizationId: user.organizationId },
-          include: { payrollRun: true },
-          orderBy: { createdAt: "desc" },
-          take: 100,
-        })
-      : [],
-  ]);
+      : [];
 
   const base = `/employees/${id}`;
   return (
@@ -99,7 +90,6 @@ export default async function EmployeePage({
           { key: "overview", label: "Overview", href: base },
           { key: "placements", label: "Clients & placements", href: `${base}?tab=placements`, count: e.placements.length },
           { key: "timesheets", label: "Timesheets", href: `${base}?tab=timesheets` },
-          { key: "pay", label: "Pay history", href: `${base}?tab=pay` },
         ]}
       />
 
@@ -260,34 +250,6 @@ export default async function EmployeePage({
                       <td>{formatDate(t.submittedAt)}</td>
                       <td className="text-right tabular-nums">{formatMinutes(t.totalMinutes)}</td>
                       <td><Badge status={t.status} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Card>
-      )}
-
-      {tab === "pay" && (
-        <Card>
-          {payslips.length === 0 ? (
-            <EmptyState title="No payroll yet" />
-          ) : (
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr><th>Pay period</th><th>Pay date</th><th className="text-right">Hours</th><th className="text-right">Gross pay</th><th>Status</th><th /></tr>
-                </thead>
-                <tbody>
-                  {payslips.map((p) => (
-                    <tr key={p.id}>
-                      <td>{formatDate(p.payrollRun.periodStart)} – {formatDate(p.payrollRun.periodEnd)}</td>
-                      <td>{formatDate(p.payrollRun.payDate)}</td>
-                      <td className="text-right tabular-nums">{formatMinutes(p.regularMinutes + p.overtimeMinutes)}</td>
-                      <td className="text-right font-medium tabular-nums">{formatMoney(p.grossPay)}</td>
-                      <td><Badge status={p.status} /></td>
-                      <td><a className="text-brand-600 hover:underline" href={`/api/payslips/${p.id}/pdf`} target="_blank">PDF</a></td>
                     </tr>
                   ))}
                 </tbody>

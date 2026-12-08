@@ -328,8 +328,8 @@ export async function manageLoginAction(_: EmployeeFormState, fd: FormData): Pro
 }
 
 /** Permanently removes an employee. Only allowed once their login is disabled (or never existed)
- * and they have no placement, timesheet or payroll history — otherwise terminate them instead so
- * that history stays intact. */
+ * and they have no placement or timesheet history — otherwise terminate them instead so that
+ * history stays intact. */
 export async function deleteEmployeeAction(_: EmployeeFormState, fd: FormData): Promise<EmployeeFormState> {
   const admin = await requirePermission("employees.manage");
   const oid = admin.organizationId;
@@ -338,15 +338,15 @@ export async function deleteEmployeeAction(_: EmployeeFormState, fd: FormData): 
     where: { id, organizationId: oid },
     include: {
       user: { select: { id: true, isActive: true } },
-      _count: { select: { placements: true, timesheets: true, payslips: true } },
+      _count: { select: { placements: true, timesheets: true } },
     },
   });
   if (!emp) return { error: "Employee not found." };
   if (emp.user?.id === admin.id) return { error: "You cannot remove your own employee record." };
   if (emp.user?.isActive) return { error: "Disable the employee's login before removing them." };
-  const { placements, timesheets, payslips } = emp._count;
-  if (placements || timesheets || payslips) {
-    return { error: "This employee has placement, timesheet or payroll history and can't be removed. Set their status to Terminated instead." };
+  const { placements, timesheets } = emp._count;
+  if (placements || timesheets) {
+    return { error: "This employee has placement or timesheet history and can't be removed. Set their status to Terminated instead." };
   }
 
   await db.$transaction(async (tx) => {
@@ -357,4 +357,77 @@ export async function deleteEmployeeAction(_: EmployeeFormState, fd: FormData): 
   await syncSeats(oid);
   revalidatePath("/employees");
   redirect("/employees?removed=1");
+}
+
+/** Bulk "Resend invite" from the Employees list. Employees without an active login are skipped. */
+export async function bulkResendInviteAction(fd: FormData) {
+  const admin = await requirePermission("employees.manage");
+  const oid = admin.organizationId;
+  const ids = fd.getAll("ids").map(String);
+  if (!ids.length) redirect("/employees?bulkError=none");
+
+  const employees = await db.employee.findMany({
+    where: { id: { in: ids }, organizationId: oid },
+    include: { user: { select: { id: true, isActive: true } } },
+  });
+  let invited = 0, skipped = 0;
+  for (const e of employees) {
+    if (!e.user?.isActive) { skipped++; continue; }
+    await sendInvite(e.user.id);
+    await audit(oid, admin.id, "RESEND_INVITE", "Employee", e.id, "bulk");
+    invited++;
+  }
+  redirect(`/employees?bulkInvited=${invited}${skipped ? `&bulkSkipped=${skipped}` : ""}`);
+}
+
+/** Bulk "Disable login" from the Employees list. Your own login and already-disabled logins are skipped. */
+export async function bulkDisableLoginAction(fd: FormData) {
+  const admin = await requirePermission("employees.manage");
+  const oid = admin.organizationId;
+  const ids = fd.getAll("ids").map(String);
+  if (!ids.length) redirect("/employees?bulkError=none");
+
+  const employees = await db.employee.findMany({
+    where: { id: { in: ids }, organizationId: oid },
+    include: { user: { select: { id: true, isActive: true } } },
+  });
+  let disabled = 0, skipped = 0;
+  for (const e of employees) {
+    if (!e.user?.isActive || e.userId === admin.id) { skipped++; continue; }
+    await db.user.update({ where: { id: e.user.id }, data: { isActive: false } });
+    await audit(oid, admin.id, "DISABLE_LOGIN", "Employee", e.id, "bulk");
+    disabled++;
+  }
+  revalidatePath("/employees");
+  redirect(`/employees?bulkDisabled=${disabled}${skipped ? `&bulkSkipped=${skipped}` : ""}`);
+}
+
+/**
+ * Bulk "Terminate" from the Employees list: sets status to Terminated and disables any login.
+ * Your own employee record and already-terminated employees are skipped.
+ */
+export async function bulkTerminateAction(fd: FormData) {
+  const admin = await requirePermission("employees.manage");
+  const oid = admin.organizationId;
+  const ids = fd.getAll("ids").map(String);
+  if (!ids.length) redirect("/employees?bulkError=none");
+
+  const employees = await db.employee.findMany({
+    where: { id: { in: ids }, organizationId: oid },
+    include: { user: { select: { id: true } } },
+  });
+  const now = new Date();
+  let terminated = 0, skipped = 0;
+  for (const e of employees) {
+    if (e.userId === admin.id || e.status === "TERMINATED") { skipped++; continue; }
+    await db.$transaction([
+      db.employee.update({ where: { id: e.id }, data: { status: "TERMINATED", terminationDate: e.terminationDate ?? now } }),
+      ...(e.user ? [db.user.update({ where: { id: e.user.id }, data: { isActive: false } })] : []),
+    ]);
+    await audit(oid, admin.id, "TERMINATE", "Employee", e.id, "bulk");
+    terminated++;
+  }
+  if (terminated) await syncSeats(oid);
+  revalidatePath("/employees");
+  redirect(`/employees?bulkTerminated=${terminated}${skipped ? `&bulkSkipped=${skipped}` : ""}`);
 }

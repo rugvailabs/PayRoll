@@ -17,7 +17,6 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const allowed =
     can(user.role, "timesheets.approve") ||
     can(user.role, "invoices.manage") ||
-    can(user.role, "payroll.manage") ||
     ts.employee.userId === user.id ||
     (user.role === "CLIENT" && user.clientId === ts.placement.clientId && ts.status !== "DRAFT");
   if (!allowed) return new Response("Forbidden", { status: 403 });

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
-  AlertTriangle, ArrowRight, Briefcase, Building2, CircleDollarSign, ClipboardCheck, Clock, FileText, UserPlus, Users, Wallet,
+  AlertTriangle, ArrowRight, Briefcase, Building2, CircleDollarSign, ClipboardCheck, Clock, FileText, UserPlus, Users,
 } from "lucide-react";
 import { Alert, Avatar, Card, CardHeader, EmptyState, LinkButton, PageHeader, StatCard } from "@/components/ui";
 import { BarList, BillingChart } from "@/components/charts";
@@ -56,13 +56,12 @@ async function StaffDashboard({ oid, role }: { oid: string; role: Role }) {
   const finance = can(role, "payments.manage");
   const sixAgo = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 5, 1));
 
-  const [activeEmployees, activeClients, pendingTs, approvedUninvoiced, unpaidForPayroll, openInvoices, recentTs, recentActivity, invoices6, payments6] =
+  const [activeEmployees, activeClients, pendingTs, approvedUninvoiced, openInvoices, recentTs, recentActivity, invoices6, payments6] =
     await Promise.all([
       db.employee.count({ where: { organizationId: oid, status: "ACTIVE" } }),
       db.client.count({ where: { organizationId: oid, status: "ACTIVE" } }),
       db.timesheet.count({ where: { organizationId: oid, status: "SUBMITTED" } }),
       db.timesheet.count({ where: { organizationId: oid, status: "APPROVED", invoiceId: null } }),
-      db.timesheet.count({ where: { organizationId: oid, status: "APPROVED", payslipId: null } }),
       db.invoice.findMany({ where: { organizationId: oid, status: { in: ["SENT", "PARTIAL"] } }, include: { client: true }, orderBy: { dueDate: "asc" } }),
       db.timesheet.findMany({
         where: { organizationId: oid, status: "SUBMITTED" },
@@ -100,7 +99,6 @@ async function StaffDashboard({ oid, role }: { oid: string; role: Role }) {
     can(role, "placements.manage") && { href: "/placements/new", label: "Assign to client", icon: <Briefcase size={18} /> },
     can(role, "timesheets.approve") && { href: "/timesheets/new", label: "Enter timesheet", icon: <Clock size={18} /> },
     can(role, "invoices.manage") && { href: "/invoices/new", label: "New invoice", icon: <FileText size={18} /> },
-    can(role, "payroll.manage") && { href: "/payroll/new", label: "Run payroll", icon: <Wallet size={18} /> },
   ].filter(Boolean) as { href: string; label: string; icon: React.ReactNode }[];
 
   return (
@@ -135,22 +133,14 @@ async function StaffDashboard({ oid, role }: { oid: string; role: Role }) {
         )}
       </div>
 
-      {(approvedUninvoiced > 0 && can(role, "invoices.manage")) || (unpaidForPayroll > 0 && can(role, "payroll.manage")) ? (
+      {approvedUninvoiced > 0 && can(role, "invoices.manage") && (
         <div className="grid gap-3 md:grid-cols-2">
-          {approvedUninvoiced > 0 && can(role, "invoices.manage") && (
-            <Link href="/invoices/new" className="group flex items-center justify-between rounded-xl border border-brand-100 bg-brand-50/60 px-4 py-3 text-sm transition hover:border-brand-200">
-              <span className="text-brand-800"><b>{approvedUninvoiced}</b> approved timesheet(s) ready to invoice</span>
-              <ArrowRight size={16} className="text-brand-600 transition group-hover:translate-x-0.5" />
-            </Link>
-          )}
-          {unpaidForPayroll > 0 && can(role, "payroll.manage") && (
-            <Link href="/payroll/new" className="group flex items-center justify-between rounded-xl border border-emerald-100 bg-emerald-50/60 px-4 py-3 text-sm transition hover:border-emerald-200">
-              <span className="text-emerald-800"><b>{unpaidForPayroll}</b> approved timesheet(s) waiting for payroll</span>
-              <ArrowRight size={16} className="text-emerald-600 transition group-hover:translate-x-0.5" />
-            </Link>
-          )}
+          <Link href="/invoices/new" className="group flex items-center justify-between rounded-xl border border-brand-100 bg-brand-50/60 px-4 py-3 text-sm transition hover:border-brand-200">
+            <span className="text-brand-800"><b>{approvedUninvoiced}</b> approved timesheet(s) ready to invoice</span>
+            <ArrowRight size={16} className="text-brand-600 transition group-hover:translate-x-0.5" />
+          </Link>
         </div>
-      ) : null}
+      )}
 
       {finance && (
         <div className="grid gap-6 xl:grid-cols-3">

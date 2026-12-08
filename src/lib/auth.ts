@@ -15,7 +15,6 @@ export type Permission =
   | "timesheets.approve"
   | "invoices.manage"
   | "payments.manage"
-  | "payroll.manage"
   | "reports.view"
   | "settings.manage";
 
@@ -23,7 +22,7 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   ADMIN: [
     "employees.manage", "employees.view", "clients.manage", "clients.view",
     "placements.manage", "timesheets.approve", "invoices.manage", "payments.manage",
-    "payroll.manage", "reports.view", "settings.manage",
+    "reports.view", "settings.manage",
   ],
   MANAGER: [
     "employees.manage", "employees.view", "clients.manage", "clients.view",
@@ -31,7 +30,7 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   ],
   ACCOUNTANT: [
     "employees.view", "clients.view", "invoices.manage", "payments.manage",
-    "payroll.manage", "reports.view",
+    "reports.view",
   ],
   EMPLOYEE: [],
   CLIENT: [],
