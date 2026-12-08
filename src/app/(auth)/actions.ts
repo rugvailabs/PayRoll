@@ -115,18 +115,16 @@ export async function requestPasswordResetAction(_: FormState, formData: FormDat
   if (!email) return { error: "Enter your email address." };
 
   const candidates = await db.user.findMany({
-    where: { email, isActive: true, passwordHash: { not: null }, ...(company ? { organization: { slug: company } } : {}) },
+    where: { email, isActive: true, ...(company ? { organization: { slug: company } } : {}) },
   });
+  if (candidates.length === 0) return { error: "No account found with that email." };
   if (candidates.length > 1) {
     return { error: "This email belongs to more than one company. Enter your company code.", fieldErrors: { company: "Required" } };
   }
-  if (candidates.length === 1) {
-    const user = candidates[0];
-    await sendPasswordReset(user.id);
-    await audit(user.organizationId, user.id, "PASSWORD_RESET_REQUESTED", "User", user.id);
-  }
-  // Same message whether or not an account exists, so we don't reveal which emails are registered.
-  return { ok: "If an account exists for that email, we've sent a link to reset your password." };
+  const user = candidates[0];
+  await sendPasswordReset(user.id);
+  await audit(user.organizationId, user.id, "PASSWORD_RESET_REQUESTED", "User", user.id);
+  return { ok: `We've sent a password reset link to ${user.email}.` };
 }
 
 export async function setPasswordAction(_: FormState, formData: FormData): Promise<FormState> {
