@@ -267,6 +267,7 @@ model Timesheet {
   billableMinutes Int      @default(0)
   employeeNote   String?
   reviewNote     String?
+  sentBackAt     DateTime? // admin "sent back" a draft to the employee; cleared on the employee's next submit
   submittedAt    DateTime?
   reviewedAt     DateTime?
   reviewedById   String?

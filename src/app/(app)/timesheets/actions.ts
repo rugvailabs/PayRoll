@@ -102,7 +102,7 @@ export async function saveTimesheetAction(_: TsState, fd: FormData): Promise<TsS
         billableMinutes: totalMinutes,
         employeeNote: note,
         status: newStatus,
-        ...(intent !== "save" ? { submittedAt: now } : {}),
+        ...(intent !== "save" ? { submittedAt: now, sentBackAt: null } : {}),
         ...(intent === "approve" ? { reviewedAt: now, reviewedById: user.id, reviewedByName: user.name, reviewNote: null } : {}),
       },
     }),
@@ -444,4 +444,58 @@ export async function bulkRevokeInvoicesAction(fd: FormData) {
   revalidatePath("/my/timesheets");
   revalidatePath("/invoices");
   redirect(`/invoices?bulkRevoked=${revoked}${skipped ? `&bulkSkipped=${skipped}` : ""}`);
+}
+
+/**
+ * Admin "sends back" a draft timesheet that's still with the employee — it stays DRAFT, but drops
+ * off the admin's Drafts/All list (via sentBackAt) and the employee is nudged to finish it, with the
+ * admin's reason shown on their editor the same way a revoke/reject note is. The row reappears once
+ * the employee submits again (saveTimesheetAction clears sentBackAt on submit).
+ */
+export async function sendBackDraftTimesheetAction(_: TsState, fd: FormData): Promise<TsState> {
+  const user = await requireUser();
+  if (!can(user.role, "timesheets.approve")) return { error: "You do not have permission to do this." };
+  const oid = user.organizationId;
+  const id = String(fd.get("id"));
+  const note = str(fd.get("note")) ?? "";
+  if (!note) return { error: "Enter a reason for the employee." };
+
+  const ts = await db.timesheet.findFirst({
+    where: { id, organizationId: oid },
+    include: { employee: true, placement: { include: { client: true } } },
+  });
+  if (!ts || ts.status !== "DRAFT") return { error: "That timesheet is no longer a draft." };
+
+  await db.timesheet.update({ where: { id }, data: { sentBackAt: new Date(), reviewNote: note } });
+  await audit(oid, user.id, "SEND_BACK", "Timesheet", id, note);
+
+  const period = `${formatDate(ts.periodStart)} – ${formatDate(ts.periodEnd)}`;
+  if (ts.employee.userId) {
+    await notifyUsers(oid, [ts.employee.userId], {
+      type: "TIMESHEET_SENT_BACK",
+      title: "Timesheet needs your attention",
+      body: `${ts.placement.client.name} · ${period} · ${note}`,
+      link: `/my/timesheets/${id}`,
+    });
+  }
+  await sendEmail({
+    organizationId: oid,
+    to: ts.employee.email,
+    subject: `Action needed: timesheet pending (${period})`,
+    type: "TIMESHEET_SENT_BACK",
+    relatedId: id,
+    html: emailLayout(
+      user.organization.name,
+      "Your timesheet needs attention",
+      `<p>Hello ${esc(ts.employee.firstName)},</p>
+       <p>Your timesheet for <b>${esc(ts.placement.client.name)}</b> (${esc(period)}) is still in draft and needs your attention.</p>
+       <p><b>Note:</b> ${esc(note)}</p>
+       <p>Please complete and submit it when you're ready.</p>`,
+      { label: "Open timesheet", url: `${process.env.APP_URL}/my/timesheets/${id}` },
+    ),
+  });
+
+  revalidatePath("/timesheets");
+  revalidatePath("/my/timesheets");
+  redirect("/timesheets?status=DRAFT&sentBack=1");
 }

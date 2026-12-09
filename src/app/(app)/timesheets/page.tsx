@@ -8,22 +8,27 @@ import { DownloadSelected, SelectAll } from "@/components/select-all";
 import { db } from "@/lib/db";
 import { addDays, dateToInput, formatDate, formatMinutes, frequencyLabel, fullName, monthRangeFilter, periodFor, todayUtc } from "@/lib/format";
 import { bulkApproveAction, raiseAction } from "./actions";
+import { SendBackButton } from "./send-back-button";
 
 export const metadata: Metadata = { title: "Timesheets" };
 
 export default async function TimesheetsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; client?: string; employee?: string; from?: string; to?: string; approved?: string; raiseError?: string }>;
+  searchParams: Promise<{
+    status?: string; client?: string; employee?: string; from?: string; to?: string;
+    approved?: string; raiseError?: string; sentBack?: string;
+  }>;
 }) {
   const user = await requirePermission("timesheets.approve");
   const oid = user.organizationId;
-  const { status = "SUBMITTED", client = "", employee = "", from = "", to = "", approved, raiseError } = await searchParams;
+  const { status = "SUBMITTED", client = "", employee = "", from = "", to = "", approved, raiseError, sentBack } = await searchParams;
   const canRaise = can(user.role, "invoices.manage");
   const periodStart = monthRangeFilter(from, to);
+  const hideSentBack = { NOT: { status: "DRAFT", sentBackAt: { not: null } } };
 
   const [counts, clients, employees] = await Promise.all([
-    db.timesheet.groupBy({ by: ["status"], where: { organizationId: oid }, _count: true }),
+    db.timesheet.groupBy({ by: ["status"], where: { organizationId: oid, ...hideSentBack }, _count: true }),
     db.client.findMany({ where: { organizationId: oid }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.employee.findMany({ where: { organizationId: oid }, orderBy: [{ firstName: "asc" }, { lastName: "asc" }], select: { id: true, firstName: true, lastName: true } }),
   ]);
@@ -67,6 +72,7 @@ export default async function TimesheetsPage({
             ...(client ? { placement: { clientId: client } } : {}),
             ...(employee ? { employeeId: employee } : {}),
             ...(periodStart ? { periodStart } : {}),
+            ...hideSentBack,
           },
           include: {
             employee: true,
@@ -86,6 +92,7 @@ export default async function TimesheetsPage({
         actions={<LinkButton href="/timesheets/new" variant="secondary">+ Enter timesheet</LinkButton>}
       />
       {approved && <div className="mb-4"><Alert tone="success">{approved} timesheet(s) approved.</Alert></div>}
+      {sentBack && <div className="mb-4"><Alert tone="success">Sent back to the employee.</Alert></div>}
       {raiseError && (
         <div className="mb-4">
           <Alert tone="error">
@@ -171,6 +178,8 @@ export default async function TimesheetsPage({
                     <th>Status</th><th>Client</th><th>Frequency</th><th>Employee ID</th><th>Files</th>
                     <th>View</th><th>Download</th>
                     {status === "APPROVED" && <th>Invoice</th>}
+                    {status === "DRAFT" && <th>Reason</th>}
+                    {status === "DRAFT" && <th>Action</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -199,6 +208,16 @@ export default async function TimesheetsPage({
                               {t.invoice.invoiceNumber} <Badge status={t.invoice.status} />
                             </Link>
                           ) : <span className="text-xs font-medium text-amber-700">Not invoiced</span>}
+                        </td>
+                      )}
+                      {status === "DRAFT" && (
+                        <td className="max-w-64 text-xs text-slate-600">
+                          {t.reviewNote || <span className="text-slate-400">Not started</span>}
+                        </td>
+                      )}
+                      {status === "DRAFT" && (
+                        <td>
+                          <SendBackButton id={t.id} />
                         </td>
                       )}
                     </tr>
