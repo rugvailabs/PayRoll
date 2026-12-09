@@ -9,6 +9,7 @@ import { db } from "@/lib/db";
 import { addDays, dateToInput, formatDate, formatMinutes, frequencyLabel, fullName, monthRangeFilter, periodFor, todayUtc } from "@/lib/format";
 import { bulkApproveAction, raiseAction } from "./actions";
 import { SendBackButton } from "./send-back-button";
+import { BulkSendBackButton } from "./bulk-send-back-button";
 
 export const metadata: Metadata = { title: "Timesheets" };
 
@@ -92,7 +93,7 @@ export default async function TimesheetsPage({
         actions={<LinkButton href="/timesheets/new" variant="secondary">+ Enter timesheet</LinkButton>}
       />
       {approved && <div className="mb-4"><Alert tone="success">{approved} timesheet(s) approved.</Alert></div>}
-      {sentBack && <div className="mb-4"><Alert tone="success">Sent back to the employee.</Alert></div>}
+      {sentBack && <div className="mb-4"><Alert tone="success">Sent back {sentBack} timesheet(s) to the employee(s).</Alert></div>}
       {raiseError && (
         <div className="mb-4">
           <Alert tone="error">
@@ -178,7 +179,6 @@ export default async function TimesheetsPage({
                     <th>Status</th><th>Client</th><th>Frequency</th><th>Employee ID</th><th>Files</th>
                     <th>View</th><th>Download</th>
                     {status === "APPROVED" && <th>Invoice</th>}
-                    {status === "DRAFT" && <th>Reason</th>}
                     {status === "DRAFT" && <th>Action</th>}
                   </tr>
                 </thead>
@@ -211,11 +211,6 @@ export default async function TimesheetsPage({
                         </td>
                       )}
                       {status === "DRAFT" && (
-                        <td className="max-w-64 text-xs text-slate-600">
-                          {t.reviewNote || <span className="text-slate-400">Not started</span>}
-                        </td>
-                      )}
-                      {status === "DRAFT" && (
                         <td>
                           <SendBackButton id={t.id} />
                         </td>
@@ -236,6 +231,7 @@ export default async function TimesheetsPage({
                 </DownloadSelected>
                 {status === "SUBMITTED" && <SubmitButton variant="success" pendingText="Approving…" confirm="Approve all selected timesheets?">Approve selected</SubmitButton>}
                 {status === "APPROVED" && canRaise && <SubmitButton pendingText="Raising…" confirm="Raise invoices for the selected timesheets?">Raise invoices</SubmitButton>}
+                {status === "DRAFT" && <BulkSendBackButton />}
               </div>
             </div>
           </form>

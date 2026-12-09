@@ -7,8 +7,26 @@ import { Alert, Card, CardHeader, cn, Legend } from "@/components/ui";
 import { SubmitButton } from "@/components/ui/client";
 import { deleteAttachmentAction, saveTimesheetAction, uploadAttachmentAction, type TsState } from "./actions";
 
-type Day = { key: string; label: string; dow: string; weekend: boolean; inRange: boolean; reg: string; ot: string };
+type Day = { key: string; label: string; dow: string; weekend: boolean; inRange: boolean; reg: string; ot: string; leave: string; unpaidLeave: string };
 type Att = { id: string; fileName: string; size: number; createdAt: string };
+
+type DayType = "WORKED" | "PAID_LEAVE" | "UNPAID_LEAVE";
+const DAY_TYPE_LABEL: Record<DayType, string> = { WORKED: "Worked", PAID_LEAVE: "Paid leave", UNPAID_LEAVE: "Unpaid leave" };
+type DayValue = { type: DayType; hours: string; ot: string };
+
+// Leave is taken in half/full days, not arbitrary hour counts — a standard day is 8 hours.
+const FULL_DAY_HOURS = "8";
+const HALF_DAY_HOURS = "4";
+const isHalfDay = (hours: string) => toMinutes(hours) <= toMinutes(HALF_DAY_HOURS);
+
+/** A day's saved reg/ot/leave/unpaidLeave fields collapse to a single type + hours for the UI.
+ *  If a legacy day somehow has more than one bucket filled, leave wins over worked, since that's
+ *  the stronger signal ("this day is leave") — the other bucket is dropped on next save. */
+function dayValue(d: Day): DayValue {
+  if (toMinutes(d.leave) > 0) return { type: "PAID_LEAVE", hours: d.leave, ot: "" };
+  if (toMinutes(d.unpaidLeave) > 0) return { type: "UNPAID_LEAVE", hours: d.unpaidLeave, ot: "" };
+  return { type: "WORKED", hours: d.reg, ot: d.ot };
+}
 
 function toMinutes(s: string) {
   const v = s.trim();
@@ -39,7 +57,7 @@ export function TimesheetEditor({
 }) {
   const [state, action] = useActionState<TsState, FormData>(saveTimesheetAction, undefined);
   const [upState, upAction] = useActionState<TsState, FormData>(uploadAttachmentAction, undefined);
-  const [values, setValues] = useState(() => Object.fromEntries(days.map((d) => [d.key, { reg: d.reg, ot: d.ot }])));
+  const [values, setValues] = useState<Record<string, DayValue>>(() => Object.fromEntries(days.map((d) => [d.key, dayValue(d)])));
   const [clickedIntent, setClickedIntent] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   // A clicked submit button's name/value pair isn't reliably included in the FormData React
@@ -53,18 +71,22 @@ export function TimesheetEditor({
   };
 
   const totals = useMemo(() => {
-    let reg = 0, ot = 0;
+    let reg = 0, ot = 0, leave = 0, unpaidLeave = 0;
     for (const v of Object.values(values)) {
-      reg += toMinutes(v.reg);
-      ot += toMinutes(v.ot);
+      const h = toMinutes(v.hours);
+      if (v.type === "WORKED") { reg += h; ot += toMinutes(v.ot); }
+      else if (v.type === "PAID_LEAVE") leave += h;
+      else unpaidLeave += h;
     }
-    return { reg, ot, total: reg + ot };
+    // Unpaid leave is tracked but deliberately excluded from Total — nothing pays for it.
+    return { reg, ot, leave, unpaidLeave, total: reg + ot + leave };
   }, [values]);
 
   const fillWeekdays = () =>
     setValues((prev) => {
       const next = { ...prev };
-      for (const d of days) if (!d.weekend && d.inRange && !next[d.key].reg) next[d.key] = { ...next[d.key], reg: "8" };
+      for (const d of days)
+        if (!d.weekend && d.inRange && next[d.key].type === "WORKED" && !next[d.key].hours) next[d.key] = { ...next[d.key], hours: "8" };
       return next;
     });
 
@@ -87,59 +109,106 @@ export function TimesheetEditor({
         <Card>
           <CardHeader
             title="Daily hours"
-            subtitle={editable ? "Enter hours as 8, 7.5 or 7:30" : "Read only"}
+            subtitle={editable ? "Pick a type for each day, then enter its hours as 8, 7.5 or 7:30." : "Read only"}
             actions={editable && (
               <button type="button" onClick={fillWeekdays} className="text-sm font-medium text-brand-600 hover:underline">
                 Fill weekdays with 8h
               </button>
             )}
           />
-          {state?.error && <div className="px-5 pt-4"><Alert tone="error">{state.error}</Alert></div>}
-          {state?.ok && <div className="px-5 pt-4"><Alert tone="success">{state.ok}</Alert></div>}
           <div className="table-wrap max-h-[560px] overflow-y-auto">
             <table className="data-table">
               <thead className="sticky top-0 z-10">
-                <tr><th>Date</th><th>Day</th><th className="w-32">Regular</th><th className="w-32">Overtime</th><th className="text-right">Total</th></tr>
+                <tr><th>Date</th><th>Day</th><th className="w-40">Type</th><th className="w-32">Hours</th><th className="w-28">Overtime</th><th className="text-right">Total</th></tr>
               </thead>
               <tbody>
                 {days.map((d) => {
                   const v = values[d.key];
-                  const dayTotal = toMinutes(v.reg) + toMinutes(v.ot);
+                  const hrs = toMinutes(v.hours);
+                  const otMin = v.type === "WORKED" ? toMinutes(v.ot) : 0;
+                  const disabled = !editable || !d.inRange;
+                  const setDay = (patch: Partial<DayValue>) => setValues((p) => ({ ...p, [d.key]: { ...p[d.key], ...patch } }));
                   return (
                     <tr key={d.key} className={cn(d.weekend && "bg-slate-50/80", !d.inRange && "opacity-40")}>
                       <td className="font-medium">{d.label}</td>
                       <td className={cn(d.weekend ? "text-slate-400" : "text-slate-600")}>{d.dow}</td>
                       <td className="py-1.5">
-                        <input
-                          name={`reg_${d.key}`}
-                          value={v.reg}
-                          disabled={!editable || !d.inRange}
-                          inputMode="decimal"
-                          onChange={(e) => setValues((p) => ({ ...p, [d.key]: { ...p[d.key], reg: e.target.value } }))}
-                          className="control h-8 w-24 py-1 text-right tabular-nums"
-                          placeholder="0"
-                        />
+                        <select
+                          value={v.type}
+                          disabled={disabled}
+                          onChange={(e) => {
+                            const type = e.target.value as DayType;
+                            // Switching into a leave type for the first time needs a starting duration —
+                            // default to a full day rather than leaving Hours at 0.
+                            const needsDefault = type !== "WORKED" && toMinutes(v.hours) === 0;
+                            setDay({ type, ...(needsDefault ? { hours: FULL_DAY_HOURS } : {}) });
+                          }}
+                          className="control w-full text-sm"
+                        >
+                          {(Object.keys(DAY_TYPE_LABEL) as DayType[]).map((t) => (
+                            <option key={t} value={t}>{DAY_TYPE_LABEL[t]}</option>
+                          ))}
+                        </select>
+                        {/* The server action still reads reg_/ot_/leave_/unpaidLeave_ per day — map the
+                            single Type+Hours selection back onto those four fields behind the scenes. */}
+                        <input type="hidden" name={`reg_${d.key}`} value={v.type === "WORKED" ? v.hours : "0"} />
+                        <input type="hidden" name={`leave_${d.key}`} value={v.type === "PAID_LEAVE" ? v.hours : "0"} />
+                        <input type="hidden" name={`unpaidLeave_${d.key}`} value={v.type === "UNPAID_LEAVE" ? v.hours : "0"} />
+                      </td>
+                      <td className="py-1.5">
+                        {v.type === "WORKED" ? (
+                          <input
+                            value={v.hours}
+                            disabled={disabled}
+                            inputMode="decimal"
+                            onChange={(e) => setDay({ hours: e.target.value })}
+                            className="control w-24 text-right tabular-nums"
+                            placeholder="0"
+                          />
+                        ) : (
+                          <select
+                            value={isHalfDay(v.hours) ? "HALF" : "FULL"}
+                            disabled={disabled}
+                            onChange={(e) => setDay({ hours: e.target.value === "HALF" ? HALF_DAY_HOURS : FULL_DAY_HOURS })}
+                            className="control w-32 text-sm"
+                          >
+                            <option value="FULL">Full day</option>
+                            <option value="HALF">Half day</option>
+                          </select>
+                        )}
                       </td>
                       <td className="py-1.5">
                         <input
                           name={`ot_${d.key}`}
-                          value={v.ot}
-                          disabled={!editable || !d.inRange}
+                          value={v.type === "WORKED" ? v.ot : ""}
+                          disabled={disabled || v.type !== "WORKED"}
                           inputMode="decimal"
-                          onChange={(e) => setValues((p) => ({ ...p, [d.key]: { ...p[d.key], ot: e.target.value } }))}
-                          className="control h-8 w-24 py-1 text-right tabular-nums"
-                          placeholder="0"
+                          onChange={(e) => setDay({ ot: e.target.value })}
+                          className="control w-24 text-right tabular-nums"
+                          placeholder={v.type === "WORKED" ? "0" : "—"}
                         />
                       </td>
-                      <td className="text-right tabular-nums text-slate-500">{dayTotal ? fmt(dayTotal) : "—"}</td>
+                      <td className="text-right tabular-nums">
+                        {v.type === "UNPAID_LEAVE" ? (
+                          hrs > 0 ? <span className="text-slate-400">{fmt(hrs)} (unpaid)</span> : "—"
+                        ) : hrs + otMin > 0 ? (
+                          <span className="text-slate-500">{fmt(hrs + otMin)}</span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
               </tbody>
               <tfoot>
                 <tr className="bg-slate-50 font-semibold text-slate-900">
-                  <td className="px-4 py-3" colSpan={2}>Total</td>
-                  <td className="px-4 py-3 tabular-nums">{fmt(totals.reg)}</td>
+                  <td className="px-4 py-3" colSpan={4}>
+                    Total
+                    <span className="block text-xs font-normal text-slate-500">
+                      Regular {fmt(totals.reg)} · Paid leave {fmt(totals.leave)} · Unpaid leave {fmt(totals.unpaidLeave)}
+                    </span>
+                  </td>
                   <td className="px-4 py-3 tabular-nums">{fmt(totals.ot)}</td>
                   <td className="px-4 py-3 text-right tabular-nums">{fmt(totals.total)}</td>
                 </tr>
@@ -151,13 +220,17 @@ export function TimesheetEditor({
             <textarea id="employeeNote" name="employeeNote" defaultValue={note} disabled={!editable} className="control min-h-16" />
           </div>
           {editable && (
-            <div className="flex flex-wrap justify-end gap-2 rounded-b-xl border-t border-slate-100 bg-slate-50 px-5 py-4">
-              <SubmitButton active={clickedIntent === "save"} onClick={(e) => submitWithIntent(e, "save")} variant="warning">Save draft</SubmitButton>
-              {canApprove ? (
-                <SubmitButton active={clickedIntent === "approve"} onClick={(e) => submitWithIntent(e, "approve")} variant="success" pendingText="Approving…" confirm="Save and approve this timesheet?">Save &amp; approve</SubmitButton>
-              ) : (
-                <SubmitButton active={clickedIntent === "submit"} onClick={(e) => submitWithIntent(e, "submit")} variant="success" pendingText="Submitting…" confirm="Submit this timesheet for approval? You won't be able to edit it until it's reviewed.">Submit for approval</SubmitButton>
-              )}
+            <div className="rounded-b-xl border-t border-slate-100 bg-slate-50 px-5 py-4">
+              <div className="flex flex-wrap justify-end gap-2">
+                <SubmitButton active={clickedIntent === "save"} onClick={(e) => submitWithIntent(e, "save")} variant="warning">Save draft</SubmitButton>
+                {canApprove ? (
+                  <SubmitButton active={clickedIntent === "approve"} onClick={(e) => submitWithIntent(e, "approve")} variant="success" pendingText="Approving…" confirm="Save and approve this timesheet?">Save &amp; approve</SubmitButton>
+                ) : (
+                  <SubmitButton active={clickedIntent === "submit"} onClick={(e) => submitWithIntent(e, "submit")} variant="success" pendingText="Submitting…" confirm="Submit this timesheet for approval? You won't be able to edit it until it's reviewed.">Submit for approval</SubmitButton>
+                )}
+              </div>
+              {state?.error && <div className="mt-3"><Alert tone="error">{state.error}</Alert></div>}
+              {state?.ok && <div className="mt-3"><Alert tone="success">{state.ok}</Alert></div>}
             </div>
           )}
         </Card>
@@ -166,8 +239,6 @@ export function TimesheetEditor({
       <Card className="h-fit">
         <CardHeader title="Client-approved timesheet" subtitle="Required before submitting" />
         <div className="space-y-3 p-5">
-          {upState?.error && <Alert tone="error">{upState.error}</Alert>}
-          {upState?.ok && <Alert tone="success">{upState.ok}</Alert>}
           {attachments.length === 0 && <p className="text-sm text-slate-500">No files attached yet.</p>}
           <ul className="space-y-2">
             {attachments.map((a) => (
@@ -201,6 +272,8 @@ export function TimesheetEditor({
                 <input type="file" name="file" className="mt-2 text-xs" accept=".pdf,.png,.jpg,.jpeg" required />
               </label>
               <SubmitButton variant="secondary" className="w-full" pendingText="Uploading…">Upload file</SubmitButton>
+              {upState?.error && <Alert tone="error">{upState.error}</Alert>}
+              {upState?.ok && <Alert tone="success">{upState.ok}</Alert>}
             </form>
           )}
         </div>

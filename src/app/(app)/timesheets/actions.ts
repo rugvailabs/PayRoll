@@ -67,25 +67,30 @@ export async function saveTimesheetAction(_: TsState, fd: FormData): Promise<TsS
   if (!EDITABLE_STATUSES.includes(ts.status)) return { error: "This timesheet can no longer be edited." };
   if (intent === "approve" && !isApprover) return { error: "You cannot approve timesheets." };
 
-  const entries: { workDate: Date; regularMinutes: number; overtimeMinutes: number }[] = [];
+  const entries: { workDate: Date; regularMinutes: number; overtimeMinutes: number; leaveMinutes: number; unpaidLeaveMinutes: number }[] = [];
   for (const day of eachDay(ts.periodStart, ts.periodEnd)) {
     const key = dateToInput(day);
     const reg = parseHours(fd.get(`reg_${key}`));
     const ot = parseHours(fd.get(`ot_${key}`));
-    if (isNaN(reg) || isNaN(ot)) return { error: `Invalid hours on ${formatDate(day)}. Use numbers like 8, 7.5 or 7:30.` };
-    if (reg + ot > 24 * 60) return { error: `More than 24 hours entered on ${formatDate(day)}.` };
-    if ((reg || ot) && !inPlacement(ts.placement, day))
+    const leave = parseHours(fd.get(`leave_${key}`));
+    const unpaidLeave = parseHours(fd.get(`unpaidLeave_${key}`));
+    if (isNaN(reg) || isNaN(ot) || isNaN(leave) || isNaN(unpaidLeave)) return { error: `Invalid hours on ${formatDate(day)}. Use numbers like 8, 7.5 or 7:30.` };
+    if (reg + ot + leave + unpaidLeave > 24 * 60) return { error: `More than 24 hours entered on ${formatDate(day)}.` };
+    if ((reg || ot || leave || unpaidLeave) && !inPlacement(ts.placement, day))
       return { error: `${formatDate(day)} is outside the placement dates.` };
-    if (reg || ot) entries.push({ workDate: day, regularMinutes: reg, overtimeMinutes: ot });
+    if (reg || ot || leave || unpaidLeave) entries.push({ workDate: day, regularMinutes: reg, overtimeMinutes: ot, leaveMinutes: leave, unpaidLeaveMinutes: unpaidLeave });
   }
   const regularMinutes = entries.reduce((a, e) => a + e.regularMinutes, 0);
   const overtimeMinutes = entries.reduce((a, e) => a + e.overtimeMinutes, 0);
-  const totalMinutes = regularMinutes + overtimeMinutes;
+  const leaveMinutes = entries.reduce((a, e) => a + e.leaveMinutes, 0);
+  const unpaidLeaveMinutes = entries.reduce((a, e) => a + e.unpaidLeaveMinutes, 0);
+  const billableMinutes = regularMinutes + overtimeMinutes;
+  const totalMinutes = billableMinutes + leaveMinutes;
   const note = str(fd.get("employeeNote"));
 
   if (intent !== "save") {
-    if (totalMinutes === 0) return { error: "Enter hours before submitting." };
-    if (ts.attachments.length === 0) return { error: "Attach the client-approved timesheet before submitting." };
+    if (totalMinutes === 0 && unpaidLeaveMinutes === 0) return { error: "Enter hours before submitting." };
+    if (billableMinutes > 0 && ts.attachments.length === 0) return { error: "Attach the client-approved timesheet before submitting." };
   }
 
   const now = new Date();
@@ -98,8 +103,10 @@ export async function saveTimesheetAction(_: TsState, fd: FormData): Promise<TsS
       data: {
         regularMinutes,
         overtimeMinutes,
+        leaveMinutes,
+        unpaidLeaveMinutes,
         totalMinutes,
-        billableMinutes: totalMinutes,
+        billableMinutes,
         employeeNote: note,
         status: newStatus,
         ...(intent !== "save" ? { submittedAt: now, sentBackAt: null } : {}),
@@ -447,27 +454,20 @@ export async function bulkRevokeInvoicesAction(fd: FormData) {
 }
 
 /**
- * Admin "sends back" a draft timesheet that's still with the employee — it stays DRAFT, but drops
- * off the admin's Drafts/All list (via sentBackAt) and the employee is nudged to finish it, with the
- * admin's reason shown on their editor the same way a revoke/reject note is. The row reappears once
- * the employee submits again (saveTimesheetAction clears sentBackAt on submit).
+ * Shared by the single-timesheet and bulk "send back" actions below. Sends one draft back to its
+ * employee — it stays DRAFT, but drops off the admin's Drafts/All list (via sentBackAt) and the
+ * employee is nudged to finish it, with the admin's reason shown on their editor the same way a
+ * revoke/reject note is. Returns false if the timesheet no longer exists or isn't a draft.
  */
-export async function sendBackDraftTimesheetAction(_: TsState, fd: FormData): Promise<TsState> {
-  const user = await requireUser();
-  if (!can(user.role, "timesheets.approve")) return { error: "You do not have permission to do this." };
-  const oid = user.organizationId;
-  const id = String(fd.get("id"));
-  const note = str(fd.get("note")) ?? "";
-  if (!note) return { error: "Enter a reason for the employee." };
-
+async function sendBackOneDraftTimesheet(oid: string, userId: string, orgName: string, id: string, note: string): Promise<boolean> {
   const ts = await db.timesheet.findFirst({
     where: { id, organizationId: oid },
     include: { employee: true, placement: { include: { client: true } } },
   });
-  if (!ts || ts.status !== "DRAFT") return { error: "That timesheet is no longer a draft." };
+  if (!ts || ts.status !== "DRAFT") return false;
 
   await db.timesheet.update({ where: { id }, data: { sentBackAt: new Date(), reviewNote: note } });
-  await audit(oid, user.id, "SEND_BACK", "Timesheet", id, note);
+  await audit(oid, userId, "SEND_BACK", "Timesheet", id, note);
 
   const period = `${formatDate(ts.periodStart)} – ${formatDate(ts.periodEnd)}`;
   if (ts.employee.userId) {
@@ -485,7 +485,7 @@ export async function sendBackDraftTimesheetAction(_: TsState, fd: FormData): Pr
     type: "TIMESHEET_SENT_BACK",
     relatedId: id,
     html: emailLayout(
-      user.organization.name,
+      orgName,
       "Your timesheet needs attention",
       `<p>Hello ${esc(ts.employee.firstName)},</p>
        <p>Your timesheet for <b>${esc(ts.placement.client.name)}</b> (${esc(period)}) is still in draft and needs your attention.</p>
@@ -494,8 +494,40 @@ export async function sendBackDraftTimesheetAction(_: TsState, fd: FormData): Pr
       { label: "Open timesheet", url: `${process.env.APP_URL}/my/timesheets/${id}` },
     ),
   });
+  return true;
+}
+
+export async function sendBackDraftTimesheetAction(_: TsState, fd: FormData): Promise<TsState> {
+  const user = await requireUser();
+  if (!can(user.role, "timesheets.approve")) return { error: "You do not have permission to do this." };
+  const id = String(fd.get("id"));
+  const note = str(fd.get("note")) ?? "";
+  if (!note) return { error: "Enter a reason for the employee." };
+
+  const ok = await sendBackOneDraftTimesheet(user.organizationId, user.id, user.organization.name, id, note);
+  if (!ok) return { error: "That timesheet is no longer a draft." };
 
   revalidatePath("/timesheets");
   revalidatePath("/my/timesheets");
   redirect("/timesheets?status=DRAFT&sentBack=1");
+}
+
+/** Bulk "Send back selected" from the Drafts tab: sends every selected draft back with one shared reason. */
+export async function bulkSendBackDraftTimesheetsAction(_: TsState, fd: FormData): Promise<TsState> {
+  const user = await requireUser();
+  if (!can(user.role, "timesheets.approve")) return { error: "You do not have permission to do this." };
+  const ids = fd.getAll("ids").map(String);
+  const note = str(fd.get("note")) ?? "";
+  if (!note) return { error: "Enter a reason for the employees." };
+  if (!ids.length) return { error: "Select at least one draft timesheet." };
+
+  let sent = 0;
+  for (const id of ids) {
+    const ok = await sendBackOneDraftTimesheet(user.organizationId, user.id, user.organization.name, id, note);
+    if (ok) sent++;
+  }
+
+  revalidatePath("/timesheets");
+  revalidatePath("/my/timesheets");
+  redirect(`/timesheets?status=DRAFT&sentBack=${sent}`);
 }

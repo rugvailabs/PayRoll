@@ -72,7 +72,8 @@ input[type="radio"] {
   @apply w-full text-sm;
 }
 .data-table thead th {
-  @apply bg-slate-50/80 px-4 py-2.5 text-left text-[11px] font-semibold tracking-wider text-slate-500 uppercase whitespace-nowrap border-b border-slate-200;
+  /* Opaque (not /80): sticky headers need a solid background or scrolled rows show through. */
+  @apply bg-slate-50 px-4 py-2.5 text-left text-[11px] font-semibold tracking-wider text-slate-500 uppercase whitespace-nowrap border-b border-slate-200;
 }
 .data-table thead th.text-right {
   text-align: right;

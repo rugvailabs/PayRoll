@@ -31,6 +31,8 @@ export function editorDays(ts: FullTimesheet) {
       inRange: inPlacement(ts.placement, d),
       reg: e ? minutesToInput(e.regularMinutes) : "",
       ot: e ? minutesToInput(e.overtimeMinutes) : "",
+      leave: e ? minutesToInput(e.leaveMinutes) : "",
+      unpaidLeave: e ? minutesToInput(e.unpaidLeaveMinutes) : "",
     };
   });
 }
@@ -60,6 +62,8 @@ export function TimesheetSummary({ ts }: { ts: FullTimesheet }) {
           <StatPill label="Billable" value={formatMinutes(ts.billableMinutes)} tone="green" />
           <StatPill label="Regular" value={formatMinutes(ts.regularMinutes)} tone="amber" />
           <StatPill label="Overtime" value={formatMinutes(ts.overtimeMinutes)} tone="blue" />
+          <StatPill label="Paid leave" value={formatMinutes(ts.leaveMinutes)} tone="slate" />
+          <StatPill label="Unpaid leave" value={formatMinutes(ts.unpaidLeaveMinutes)} tone="red" />
         </div>
       </CardBody>
     </Card>

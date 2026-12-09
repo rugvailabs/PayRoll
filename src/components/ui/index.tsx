@@ -160,6 +160,7 @@ const pillTone = {
   amber: "bg-amber-500 text-white",
   blue: "bg-sky-500 text-white",
   slate: "bg-slate-500 text-white",
+  red: "bg-red-600 text-white",
 };
 
 /** Vivid solid-color stat chip (label on top, bold value below) for compact summary rows. */

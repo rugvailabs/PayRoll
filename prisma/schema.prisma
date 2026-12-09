@@ -264,6 +264,8 @@ model Timesheet {
   totalMinutes   Int       @default(0)
   regularMinutes Int       @default(0)
   overtimeMinutes Int      @default(0)
+  leaveMinutes   Int       @default(0) // paid leave — counted in totalMinutes, excluded from billableMinutes/invoicing
+  unpaidLeaveMinutes Int   @default(0) // unpaid leave — excluded from totalMinutes and billableMinutes/invoicing
   billableMinutes Int      @default(0)
   employeeNote   String?
   reviewNote     String?
@@ -291,6 +293,8 @@ model TimesheetEntry {
   workDate        DateTime
   regularMinutes  Int       @default(0)
   overtimeMinutes Int       @default(0)
+  leaveMinutes    Int       @default(0)
+  unpaidLeaveMinutes Int    @default(0)
   note            String?
 
   @@unique([timesheetId, workDate])
