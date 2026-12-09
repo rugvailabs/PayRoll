@@ -4,10 +4,10 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
-import { audit, notifyClientUsers, notifyRoles } from "@/lib/notify";
-import { emailLayout, esc, sendEmail } from "@/lib/email";
+import { audit } from "@/lib/notify";
 import { addDays, formatDate, formatMoney, parseDate, parseMoney, str } from "@/lib/format";
 import { emailInvoice, linesFromTimesheets } from "@/lib/invoicing";
+import { recordPayment } from "@/lib/payments";
 import { balanceOf } from "@/lib/finance";
 
 export type InvState = { error?: string; ok?: string; fieldErrors?: Record<string, string> } | undefined;
@@ -137,7 +137,7 @@ export async function recordPaymentAction(_: InvState, fd: FormData): Promise<In
   const user = await requirePermission("payments.manage");
   const oid = user.organizationId;
   const id = String(fd.get("invoiceId"));
-  const inv = await db.invoice.findFirst({ where: { id, organizationId: oid }, include: { client: true } });
+  const inv = await db.invoice.findFirst({ where: { id, organizationId: oid } });
   if (!inv) return { error: "Invoice not found." };
   if (inv.status === "DRAFT") return { error: "Send the invoice before recording a payment." };
   if (inv.status === "VOID" || inv.status === "PAID") return { error: "This invoice is not open." };
@@ -152,54 +152,10 @@ export async function recordPaymentAction(_: InvState, fd: FormData): Promise<In
   if (!["ACH", "WIRE", "CHECK", "CARD", "OTHER"].includes(method)) fe.method = "Invalid method";
   if (Object.keys(fe).length) return { fieldErrors: fe };
 
-  const newPaid = inv.amountPaid + amount;
-  const status = newPaid >= inv.total ? "PAID" : "PARTIAL";
-  await db.$transaction([
-    db.payment.create({
-      data: {
-        organizationId: oid,
-        invoiceId: id,
-        clientId: inv.clientId,
-        amount,
-        paidOn: paidOn!,
-        method,
-        reference: str(fd.get("reference")),
-        notes: str(fd.get("notes")),
-        recordedById: user.id,
-      },
-    }),
-    db.invoice.update({ where: { id }, data: { amountPaid: newPaid, status } }),
-  ]);
-  await audit(oid, user.id, "PAYMENT", "Invoice", id, formatMoney(amount));
-  await notifyRoles(oid, ["ADMIN", "ACCOUNTANT"], {
-    type: "PAYMENT_RECEIVED",
-    title: `Payment received: ${inv.client.name}`,
-    body: `${formatMoney(amount)} on ${inv.invoiceNumber} · ${status === "PAID" ? "paid in full" : `balance ${formatMoney(inv.total - newPaid)}`}`,
-    link: `/invoices/${id}`,
+  await recordPayment(oid, id, {
+    amount, paidOn: paidOn!, method, reference: str(fd.get("reference")), notes: str(fd.get("notes")),
+    recordedById: user.id, sendReceipt: fd.get("sendReceipt") === "on",
   });
-  await notifyClientUsers(oid, inv.clientId, {
-    type: "PAYMENT_RECEIVED",
-    title: `Payment received: ${inv.invoiceNumber}`,
-    body: `${formatMoney(amount)} received${status === "PAID" ? " · paid in full" : ` · balance ${formatMoney(inv.total - newPaid)}`}`,
-    link: `/client/invoices/${id}`,
-  });
-  if (fd.get("sendReceipt") === "on") {
-    await sendEmail({
-      organizationId: oid,
-      to: inv.client.billingEmail,
-      cc: inv.client.billingCcEmails,
-      subject: `Payment received — ${inv.invoiceNumber}`,
-      type: "PAYMENT_RECEIPT",
-      relatedId: id,
-      html: emailLayout(
-        user.organization.name,
-        "Thank you for your payment",
-        `<p>Hello ${esc(inv.client.billingContactName ?? inv.client.name)},</p>
-         <p>We received <b>${formatMoney(amount)}</b> on ${formatDate(paidOn!)} for invoice <b>${esc(inv.invoiceNumber)}</b>.</p>
-         <p>${status === "PAID" ? "This invoice is now paid in full." : `Remaining balance: <b>${formatMoney(inv.total - newPaid)}</b>.`}</p>`,
-      ),
-    });
-  }
   revalidatePath(`/invoices/${id}`);
   revalidatePath("/receivables");
   return { ok: `Payment of ${formatMoney(amount)} recorded.` };

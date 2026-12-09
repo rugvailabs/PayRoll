@@ -35,3 +35,14 @@ function safePath(organizationId: string, storedName: string) {
 
 export const readUpload = (organizationId: string, storedName: string) => readFile(safePath(organizationId, storedName));
 export const deleteUpload = (organizationId: string, storedName: string) => unlink(safePath(organizationId, storedName)).catch(() => {});
+
+/** Reads an org's logo (if one is set) as raw bytes plus its content type, for embedding in PDFs/emails. */
+export async function readOrgLogo(org: { id: string; logoFileName: string | null }) {
+  if (!org.logoFileName) return null;
+  try {
+    const bytes = await readUpload(org.id, org.logoFileName);
+    return { bytes, mime: org.logoFileName.endsWith(".png") ? "image/png" : "image/jpeg" };
+  } catch {
+    return null;
+  }
+}

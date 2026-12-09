@@ -1,11 +1,19 @@
 import "server-only";
+import crypto from "crypto";
 import JSZip from "jszip";
 import { db } from "./db";
 import { emailLayout, esc, sendEmail } from "./email";
 import { invoicePdf } from "./pdf";
+import { readOrgLogo } from "./files";
 import { formatDate, formatMinutes, formatMoney, fullName } from "./format";
 import { balanceOf } from "./finance";
 import { notifyClientUsers } from "./notify";
+
+/** A public, no-login "pay this invoice" link for the given invoice, generating its token on first use. */
+export async function invoicePayUrl(inv: { id: string; payToken: string | null }) {
+  const token = inv.payToken ?? (await db.invoice.update({ where: { id: inv.id }, data: { payToken: crypto.randomBytes(32).toString("hex") } })).payToken;
+  return `${process.env.APP_URL}/pay/${token}`;
+}
 
 /** Overtime rate falls back to 1.5x the regular rate when not set. */
 export const otRate = (regular: number, ot: number) => (ot > 0 ? ot : Math.round(regular * 1.5));
@@ -58,8 +66,9 @@ export async function loadInvoiceForPdf(organizationId: string, id: string) {
     include: { lines: true, client: true, organization: true },
   });
   if (!inv) return null;
+  const logo = await readOrgLogo(inv.organization);
   const bytes = await invoicePdf({
-    org: { ...inv.organization, address: inv.organization.address },
+    org: { ...inv.organization, logo },
     invoiceNumber: inv.invoiceNumber,
     issueDate: inv.issueDate,
     dueDate: inv.dueDate,
@@ -71,6 +80,7 @@ export async function loadInvoiceForPdf(organizationId: string, id: string) {
     amountPaid: inv.amountPaid,
     notes: inv.notes,
     termsDays: inv.client.paymentTermsDays,
+    payUrl: inv.status !== "VOID" && inv.status !== "PAID" ? await invoicePayUrl(inv) : null,
   });
   return { inv, bytes };
 }
@@ -89,6 +99,8 @@ export async function emailInvoice(organizationId: string, id: string, kind: "IN
   for (const f of files) zip.file(f.filename, f.content);
   const zipBytes = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
 
+  const payUrl = await invoicePayUrl(inv);
+  const logoUrl = inv.organization.logoFileName ? `${process.env.APP_URL}/api/org/${inv.organizationId}/logo` : undefined;
   const result = await sendEmail({
     organizationId,
     to: inv.client.billingEmail,
@@ -107,7 +119,9 @@ export async function emailInvoice(organizationId: string, id: string, kind: "IN
          <tr><td style="color:#6b7280">Due date</td><td><b>${formatDate(inv.dueDate)}</b></td></tr>
          ${hours ? `<tr><td style="color:#6b7280">Total hours</td><td>${formatMinutes(hours)}</td></tr>` : ""}
        </table>
-       <p>Please reference the invoice number with your payment. Thank you.</p>`,
+       <p>Click below to see what you owe and how to pay it. Please reference the invoice number with your payment. Thank you.</p>`,
+      { label: "Pay this invoice", url: payUrl },
+      logoUrl,
     ),
   });
   if (inv.status === "DRAFT") {

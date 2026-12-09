@@ -102,9 +102,16 @@ export function SubmitButton({
           // The portal below renders outside the <form>'s DOM subtree, so the Confirm button
           // can't submit it via ancestry — give the form a stable id and reference it with
           // `form={id}`, which keeps it a real native submitter (formAction overrides included).
+          // Deliberately uses getAttribute/setAttribute, not the `.id` property: a form with a
+          // child input named "id" (the common `<input name="id" value={...}>` pattern used all
+          // over this app) shadows HTMLFormElement's own `.id` property with that input element.
           const form = triggerRef.current?.closest("form");
-          if (form && !form.id) form.id = `sb-${autoId}`;
-          setFormId(form?.id);
+          let id = form?.getAttribute("id");
+          if (form && !id) {
+            id = `sb-${autoId}`;
+            form.setAttribute("id", id);
+          }
+          setFormId(id ?? undefined);
           setArmed(true);
         }}
       >

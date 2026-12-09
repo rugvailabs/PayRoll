@@ -27,6 +27,38 @@ export function OrgForm({ d }: { d: Record<string, string> }) {
           <SelectField label="State" name="state" options={US_STATES} defaultValue={d.state} />
           <TextField label="ZIP" name="zip" defaultValue={d.zip} />
         </FormSection>
+        <FormSection title="Logo" description="Shown on invoices and in the invoice email. PNG or JPG, up to 2 MB.">
+          <div className="flex items-center gap-4 sm:col-span-2 xl:col-span-3">
+            {d.logoFileName && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={`/api/org/${d.id}/logo`} alt="Current logo" className="h-14 w-14 rounded-lg border border-slate-200 object-contain" />
+            )}
+            <div className="space-y-2">
+              <input type="file" name="logo" accept="image/png,image/jpeg" className="text-sm" />
+              {d.logoFileName && (
+                <label className="flex items-center gap-2 text-sm text-slate-600">
+                  <input type="checkbox" name="removeLogo" className="h-4 w-4 accent-brand-600" />
+                  Remove current logo
+                </label>
+              )}
+            </div>
+          </div>
+        </FormSection>
+        <FormSection title="Payment details" description="Shown to clients on the invoice PDF, the invoice email and the public pay page.">
+          <TextField label="Bank name" name="bankName" defaultValue={d.bankName} />
+          <TextField label="Account name" name="bankAccountName" defaultValue={d.bankAccountName} />
+          <TextField label="Account number" name="bankAccountNumber" defaultValue={d.bankAccountNumber} />
+          <TextField label="Routing number" name="bankRoutingNumber" defaultValue={d.bankRoutingNumber} />
+          <TextField label="SWIFT/BIC" name="bankSwiftBic" defaultValue={d.bankSwiftBic} />
+          <TextField label="IBAN" name="bankIban" defaultValue={d.bankIban} />
+          <TextField
+            label="Extra instructions"
+            name="bankInstructions"
+            defaultValue={d.bankInstructions}
+            className="sm:col-span-2 xl:col-span-3"
+            hint="Optional note shown under the bank details, e.g. where to email a payment confirmation."
+          />
+        </FormSection>
         <FormSection title="Invoicing">
           <TextField label="Invoice prefix" name="invoicePrefix" defaultValue={d.invoicePrefix} />
           <TextField label="Next invoice number" name="nextInvoiceNo" type="number" min={1} defaultValue={d.nextInvoiceNo} />

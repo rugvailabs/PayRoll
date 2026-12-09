@@ -90,6 +90,22 @@ export default async function ClientInvoicePage({ params }: { params: Promise<{ 
               {inv.notes && <p className="mt-4 whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm">{inv.notes}</p>}
             </CardBody>
           </Card>
+          {(org.bankName || org.bankAccountNumber || org.bankIban) && (
+            <Card>
+              <CardHeader title="Bank details" />
+              <CardBody>
+                <DescList items={[
+                  { label: "Bank", value: org.bankName },
+                  { label: "Account name", value: org.bankAccountName },
+                  { label: "Account number", value: org.bankAccountNumber },
+                  { label: "Routing number", value: org.bankRoutingNumber },
+                  { label: "SWIFT/BIC", value: org.bankSwiftBic },
+                  { label: "IBAN", value: org.bankIban },
+                ]} />
+                {org.bankInstructions && <p className="mt-4 whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm">{org.bankInstructions}</p>}
+              </CardBody>
+            </Card>
+          )}
         </div>
       </div>
     </>

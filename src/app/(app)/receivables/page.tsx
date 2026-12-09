@@ -4,7 +4,7 @@ import { AlertTriangle, CircleDollarSign, Clock, Download, Wallet } from "lucide
 import { Badge, buttonClass, Card, CardHeader, EmptyState, PageHeader, StatCard, Tabs, cn } from "@/components/ui";
 import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { formatDate, formatDateTime, formatMoney, todayUtc } from "@/lib/format";
+import { formatDate, formatDateTime, formatMoney, fullName, monthRangeFilter, todayUtc } from "@/lib/format";
 import { AGING_BUCKETS, agingBucket, balanceByCandidate, balanceOf, candidateNames, CANDIDATE_INCLUDE, daysOverdue, type BucketKey } from "@/lib/finance";
 import { RunRemindersButton } from "./run-button";
 
@@ -12,27 +12,71 @@ export const metadata: Metadata = { title: "Payments & Aging" };
 
 type Row = { key: string; name: string; sub?: string; href: string; buckets: Record<BucketKey, number>; total: number; oldest: number };
 
-export default async function ReceivablesPage({ searchParams }: { searchParams: Promise<{ min?: string; view?: string }> }) {
+export default async function ReceivablesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ min?: string; view?: string; client?: string; candidate?: string; from?: string; to?: string }>;
+}) {
   const user = await requirePermission("payments.manage");
   const oid = user.organizationId;
-  const { min = "30", view = "candidate" } = await searchParams;
+  const sp = await searchParams;
+  const { min = "30", view = "candidate", client = "", candidate = "", from = "", to = "" } = sp;
   const byCandidate = view === "candidate";
+  const isPayments = view === "payments";
   const minDays = Math.max(0, parseInt(min, 10) || 0);
   const today = todayUtc();
+  const startOfMonth = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
+  const endOfMonth = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0, 23, 59, 59, 999));
+  const startOfYear = new Date(Date.UTC(today.getUTCFullYear(), 0, 1));
+  const endOfYear = new Date(Date.UTC(today.getUTCFullYear(), 11, 31, 23, 59, 59, 999));
 
-  const [invoices, recentPayments] = await Promise.all([
+  // Shared by the month/year stat cards and the filtered list: narrows by client/candidate when
+  // chosen, so the "this month"/"this year" totals still reflect the selected scope. The from/to
+  // month-range only applies to the filtered list below (it has its own "Total for selected filters").
+  const scopeWhere = {
+    ...(client ? { clientId: client } : {}),
+    ...(candidate ? { invoice: { timesheets: { some: { employeeId: candidate } } } } : {}),
+  };
+
+  const [invoices, recentPayments, monthReceived, yearReceived, clients, candidates, filteredPayments] = await Promise.all([
     db.invoice.findMany({
       where: { organizationId: oid, status: { in: ["SENT", "PARTIAL"] } },
       include: { client: true, ...CANDIDATE_INCLUDE },
       orderBy: { dueDate: "asc" },
     }),
-    db.payment.findMany({
-      where: { organizationId: oid },
-      include: { client: true, invoice: { select: { invoiceNumber: true } } },
-      orderBy: { paidOn: "desc" },
-      take: 10,
-    }),
+    isPayments
+      ? Promise.resolve([])
+      : db.payment.findMany({
+          where: { organizationId: oid },
+          include: { client: true, invoice: { select: { invoiceNumber: true } } },
+          orderBy: { paidOn: "desc" },
+          take: 10,
+        }),
+    db.payment.aggregate({ where: { organizationId: oid, paidOn: { gte: startOfMonth, lte: endOfMonth }, ...scopeWhere }, _sum: { amount: true } }),
+    db.payment.aggregate({ where: { organizationId: oid, paidOn: { gte: startOfYear, lte: endOfYear }, ...scopeWhere }, _sum: { amount: true } }),
+    isPayments ? db.client.findMany({ where: { organizationId: oid }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : Promise.resolve([]),
+    isPayments
+      ? db.employee.findMany({ where: { organizationId: oid, timesheets: { some: { invoiceId: { not: null } } } }, orderBy: { firstName: "asc" } })
+      : Promise.resolve([]),
+    isPayments
+      ? db.payment.findMany({
+          where: {
+            organizationId: oid,
+            ...scopeWhere,
+            ...(monthRangeFilter(from, to) ? { paidOn: monthRangeFilter(from, to) } : {}),
+          },
+          include: { client: true, invoice: { select: { invoiceNumber: true, timesheets: { select: { employee: { select: { firstName: true, middleName: true, lastName: true } } } } } } },
+          orderBy: { paidOn: "desc" },
+          take: 500,
+        })
+      : Promise.resolve([]),
   ]);
+  const filteredTotal = filteredPayments.reduce((a, p) => a + p.amount, 0);
+  const foundCandidate = candidate ? candidates.find((e) => e.id === candidate) : undefined;
+  const scopeLabel = [
+    client ? clients.find((c) => c.id === client)?.name : undefined,
+    foundCandidate ? fullName(foundCandidate) : undefined,
+  ].filter(Boolean).join(" · ") || undefined;
 
   const emptyBuckets = (): Record<BucketKey, number> => ({ current: 0, "1-30": 0, "31-60": 0, "61-90": 0, "90+": 0 });
   const totals = emptyBuckets();
@@ -89,21 +133,83 @@ export default async function ReceivablesPage({ searchParams }: { searchParams: 
         }
       />
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Total outstanding" value={formatMoney(outstanding)} tone="blue" hint={`${invoices.length} open invoice(s)`} icon={<CircleDollarSign size={18} />} />
-        <StatCard label="Overdue" value={formatMoney(overdueTotal)} tone={overdueTotal ? "red" : "green"} icon={<Clock size={18} />} />
-        <StatCard label="Over 30 days" value={formatMoney(totals["31-60"] + totals["61-90"] + totals["90+"])} tone="red" icon={<AlertTriangle size={18} />} />
-        <StatCard label="Not yet due" value={formatMoney(totals.current)} tone="green" icon={<Wallet size={18} />} />
-      </div>
+      {isPayments ? (
+        <div className="mb-6 grid gap-4 sm:grid-cols-2">
+          <StatCard label="Received this month" value={formatMoney(monthReceived._sum.amount ?? 0)} tone="green" hint={scopeLabel} icon={<Wallet size={18} />} />
+          <StatCard label="Received this year" value={formatMoney(yearReceived._sum.amount ?? 0)} tone="blue" hint={scopeLabel} icon={<CircleDollarSign size={18} />} />
+        </div>
+      ) : (
+        <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard label="Total outstanding" value={formatMoney(outstanding)} tone="blue" hint={`${invoices.length} open invoice(s)`} icon={<CircleDollarSign size={18} />} />
+          <StatCard label="Overdue" value={formatMoney(overdueTotal)} tone={overdueTotal ? "red" : "green"} icon={<Clock size={18} />} />
+          <StatCard label="Over 30 days" value={formatMoney(totals["31-60"] + totals["61-90"] + totals["90+"])} tone="red" icon={<AlertTriangle size={18} />} />
+          <StatCard label="Not yet due" value={formatMoney(totals.current)} tone="green" icon={<Wallet size={18} />} />
+        </div>
+      )}
 
       <Tabs
         active={view}
         tabs={[
           { key: "candidate", label: "By candidate", href: `/receivables?view=candidate&min=${minDays}` },
           { key: "client", label: "By client", href: `/receivables?view=client&min=${minDays}` },
+          { key: "payments", label: "Payments received", href: `/receivables?view=payments` },
         ]}
       />
 
+      {isPayments ? (
+        <>
+          <Card className="mb-6">
+            <form className="flex flex-wrap gap-2 border-b border-slate-100 p-4">
+              <input type="hidden" name="view" value="payments" />
+              <select name="client" defaultValue={client} className="control max-w-56">
+                <option value="">All clients</option>
+                {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+              <select name="candidate" defaultValue={candidate} className="control max-w-56">
+                <option value="">All candidates</option>
+                {candidates.map((e) => <option key={e.id} value={e.id}>{fullName(e)}</option>)}
+              </select>
+              <div className="flex items-center gap-1.5">
+                <input type="month" name="from" defaultValue={from} aria-label="From month" className="control max-w-40" />
+                <span className="self-center text-sm text-slate-400">to</span>
+                <input type="month" name="to" defaultValue={to} aria-label="To month" className="control max-w-40" />
+              </div>
+              <button className={buttonClass("secondary")}>Apply</button>
+              {(client || candidate || from || to) && <Link href="/receivables?view=payments" className="self-center text-sm text-slate-500 hover:underline">Clear</Link>}
+            </form>
+            <CardHeader title="Payments received" subtitle={`${filteredPayments.length} payment(s) matching these filters`} />
+            {filteredPayments.length === 0 ? (
+              <EmptyState title="No payments match these filters" />
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead><tr><th>Date</th><th>Client</th><th>Candidate(s)</th><th>Invoice</th><th>Method</th><th>Reference</th><th className="text-right">Amount</th></tr></thead>
+                  <tbody>
+                    {filteredPayments.map((p) => (
+                      <tr key={p.id}>
+                        <td>{formatDate(p.paidOn)}</td>
+                        <td><Link href={`/clients/${p.clientId}`} className="hover:text-brand-600">{p.client.name}</Link></td>
+                        <td className="max-w-52 truncate">{candidateNames(p.invoice) || "—"}</td>
+                        <td><Link href={`/invoices/${p.invoiceId}`} className="hover:text-brand-600">{p.invoice.invoiceNumber}</Link></td>
+                        <td>{p.method}</td>
+                        <td>{p.reference ?? "—"}</td>
+                        <td className="text-right font-medium tabular-nums text-emerald-700">{formatMoney(p.amount)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-slate-50 font-semibold">
+                      <td className="px-4 py-3" colSpan={6}>Total for selected filters</td>
+                      <td className="px-4 py-3 text-right tabular-nums">{formatMoney(filteredTotal)}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </Card>
+        </>
+      ) : (
+        <>
       <Card className="mb-6">
         <CardHeader
           title={`Aging summary by ${label}`}
@@ -231,6 +337,8 @@ export default async function ReceivablesPage({ searchParams }: { searchParams: 
           </div>
         )}
       </Card>
+        </>
+      )}
     </>
   );
 }

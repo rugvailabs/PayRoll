@@ -4,6 +4,7 @@ import { db } from "./db";
 import { notifyRoles } from "./notify";
 import { emailLayout, esc, sendEmail } from "./email";
 import { formatDate } from "./format";
+import { handleStripeInvoiceCheckout } from "./payments";
 
 /* ------------------------------------------------------------------ */
 /* Configuration (all from environment variables)                      */
@@ -80,7 +81,7 @@ export async function activeSeatCount(organizationId: string) {
 /* Stripe (REST API)                                                   */
 /* ------------------------------------------------------------------ */
 
-async function stripe(path: string, method: "GET" | "POST" | "DELETE", params?: Record<string, string>) {
+export async function stripe(path: string, method: "GET" | "POST" | "DELETE", params?: Record<string, string>) {
   const res = await fetch(`https://api.stripe.com/v1/${path}${method === "GET" && params ? `?${new URLSearchParams(params)}` : ""}`, {
     method,
     headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`, "Content-Type": "application/x-www-form-urlencoded" },
@@ -171,7 +172,10 @@ export function verifyStripeSignature(payload: string, header: string | null, se
 
 export async function handleStripeEvent(event: { type: string; data: { object: Record<string, unknown> } }) {
   const obj = event.data.object;
-  if (event.type.startsWith("customer.subscription.")) await applyStripeSubscription(obj as unknown as StripeSub);
+  const metadata = obj.metadata as Record<string, string> | undefined;
+  if (event.type === "checkout.session.completed" && metadata?.kind === "invoice_payment") {
+    await handleStripeInvoiceCheckout(obj as { id: string; amount_total?: number | null; payment_intent?: string | null; metadata?: Record<string, string> | null });
+  } else if (event.type.startsWith("customer.subscription.")) await applyStripeSubscription(obj as unknown as StripeSub);
   else if (event.type === "checkout.session.completed" && obj.subscription && obj.client_reference_id) {
     await stripeSync(String(obj.client_reference_id), String(obj.subscription));
   } else if ((event.type === "invoice.payment_failed" || event.type === "invoice.paid") && obj.subscription) {

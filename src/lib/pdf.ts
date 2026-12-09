@@ -1,5 +1,5 @@
 import "server-only";
-import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
+import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
 import { formatDate, formatMinutes, formatMoney } from "./format";
 
 const INK = rgb(0.06, 0.09, 0.16);
@@ -20,17 +20,50 @@ function text(c: Ctx, s: string, x: number, y: number, o: { size?: number; bold?
   c.page.drawText(str, { x: o.right ? x - w : x, y, size, font: f, color: o.color ?? INK });
 }
 
-function header(c: Ctx, orgName: string, orgLines: string[], title: string) {
+function header(c: Ctx, orgName: string, orgLines: string[], title: string, logo?: PDFImage | null) {
   const { width, height } = c.page.getSize();
   c.page.drawRectangle({ x: 0, y: height - 90, width, height: 90, color: BRAND });
-  text(c, orgName, 40, height - 45, { size: 18, bold: true, color: rgb(1, 1, 1) });
-  orgLines.forEach((l, i) => text(c, l, 40, height - 62 - i * 11, { size: 8.5, color: rgb(0.8, 0.85, 0.92) }));
+  let textX = 40;
+  if (logo) {
+    const maxDim = 46;
+    const scale = Math.min(maxDim / logo.width, maxDim / logo.height, 1);
+    const w = logo.width * scale, h = logo.height * scale;
+    c.page.drawImage(logo, { x: 40, y: height - 22 - h, width: w, height: h });
+    textX = 40 + w + 12;
+  }
+  text(c, orgName, textX, height - 45, { size: 18, bold: true, color: rgb(1, 1, 1) });
+  orgLines.forEach((l, i) => text(c, l, textX, height - 62 - i * 11, { size: 8.5, color: rgb(0.8, 0.85, 0.92) }));
   text(c, title, width - 40, height - 50, { size: 20, bold: true, color: rgb(1, 1, 1), right: true });
 }
 
-type Org = { name: string; address?: string | null; city?: string | null; state?: string | null; zip?: string | null; email?: string | null; phone?: string | null };
+type Org = {
+  name: string; address?: string | null; city?: string | null; state?: string | null; zip?: string | null; email?: string | null; phone?: string | null;
+  logo?: { bytes: Uint8Array; mime: string } | null;
+  bankName?: string | null; bankAccountName?: string | null; bankAccountNumber?: string | null;
+  bankRoutingNumber?: string | null; bankSwiftBic?: string | null; bankIban?: string | null; bankInstructions?: string | null;
+};
 const orgLines = (o: Org) =>
   [o.address, [o.city, o.state, o.zip].filter(Boolean).join(", "), [o.email, o.phone].filter(Boolean).join("  |  ")].filter((l): l is string => !!l);
+
+async function embedLogo(doc: PDFDocument, logo?: Org["logo"]) {
+  if (!logo) return null;
+  try {
+    return logo.mime === "image/png" ? await doc.embedPng(logo.bytes) : await doc.embedJpg(logo.bytes);
+  } catch {
+    return null;
+  }
+}
+
+const bankLines = (o: Org) =>
+  [
+    o.bankName && `Bank: ${o.bankName}`,
+    o.bankAccountName && `Account name: ${o.bankAccountName}`,
+    o.bankAccountNumber && `Account number: ${o.bankAccountNumber}`,
+    o.bankRoutingNumber && `Routing number: ${o.bankRoutingNumber}`,
+    o.bankSwiftBic && `SWIFT/BIC: ${o.bankSwiftBic}`,
+    o.bankIban && `IBAN: ${o.bankIban}`,
+    o.bankInstructions,
+  ].filter((l): l is string => !!l);
 
 export async function invoicePdf(inv: {
   org: Org;
@@ -45,13 +78,15 @@ export async function invoicePdf(inv: {
   amountPaid: number;
   notes: string | null;
   termsDays: number;
+  payUrl?: string | null;
 }) {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   let page = doc.addPage([612, 792]);
   let c: Ctx = { page, font, bold };
-  header(c, inv.org.name, orgLines(inv.org), "INVOICE");
+  const logoImg = await embedLogo(doc, inv.org.logo);
+  header(c, inv.org.name, orgLines(inv.org), "INVOICE", logoImg);
 
   let y = 670;
   text(c, "BILL TO", 40, y, { size: 8, bold: true, color: MUTED });
@@ -107,12 +142,41 @@ export async function invoicePdf(inv: {
     text(c, k, 470, y - i * 17, { size: 10, bold: b, color: b ? INK : MUTED, right: true });
     text(c, v, 564, y - i * 17, { size: 10, bold: b, right: true });
   });
+  y -= 10 + totals.length * 17 + 10;
+
+  const ensureSpace = (needed: number) => {
+    if (y - needed < 56) {
+      page = doc.addPage([612, 792]);
+      c = { page, font, bold };
+      y = 740;
+    }
+  };
+
+  const bank = bankLines(inv.org);
+  if (bank.length) {
+    ensureSpace(16 + bank.length * 12);
+    text(c, "PAYMENT DETAILS", 40, y, { size: 8, bold: true, color: MUTED });
+    y -= 14;
+    for (const l of bank) {
+      text(c, l.slice(0, 95), 40, y, { size: 9 });
+      y -= 12;
+    }
+    y -= 6;
+  }
 
   if (inv.notes) {
-    text(c, "NOTES", 40, 110, { size: 8, bold: true, color: MUTED });
-    safe(inv.notes).split(/\r?\n/).slice(0, 4).forEach((l, i) => text(c, l.slice(0, 110), 40, 96 - i * 12, { size: 9 }));
+    const notesLines = safe(inv.notes).split(/\r?\n/).slice(0, 4);
+    ensureSpace(16 + notesLines.length * 12);
+    text(c, "NOTES", 40, y, { size: 8, bold: true, color: MUTED });
+    y -= 14;
+    for (const l of notesLines) {
+      text(c, l.slice(0, 110), 40, y, { size: 9 });
+      y -= 12;
+    }
   }
+
   text(c, `Thank you for your business. Please reference ${inv.invoiceNumber} with your payment.`, 40, 40, { size: 8.5, color: MUTED });
+  if (inv.payUrl) text(c, `Pay online: ${inv.payUrl}`, 40, 26, { size: 8.5, color: MUTED });
   return doc.save();
 }
 

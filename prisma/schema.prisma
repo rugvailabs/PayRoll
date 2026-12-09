@@ -33,6 +33,16 @@ model Organization {
   reminderOffsets String   @default("-3,0,1,7,15,30")
   remindersEnabled Boolean @default(true)
 
+  // ---- Branding & payment details (shown on invoices and the invoice email) ----
+  logoFileName      String?
+  bankName          String?
+  bankAccountName   String?
+  bankAccountNumber String?
+  bankRoutingNumber String?
+  bankSwiftBic      String?
+  bankIban          String?
+  bankInstructions  String?
+
   // ---- SaaS subscription (platform billing) ----
   billingProvider        String?   // STRIPE | RAZORPAY
   // NONE | INCOMPLETE | TRIALING | ACTIVE | PAST_DUE | UNPAID | CANCELED | COMPLIMENTARY
@@ -318,6 +328,7 @@ model Invoice {
   sentAt         DateTime?
   lastReminderAt DateTime?
   remindersSent  String    @default("") // comma list of offsets already sent
+  payToken       String?   @unique // lets the client open a public "pay this invoice" page without logging in
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
