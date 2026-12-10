@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { formatDate, formatDateTime, formatMoney, fullName, monthRangeFilter, todayUtc } from "@/lib/format";
 import { AGING_BUCKETS, agingBucket, balanceByCandidate, balanceOf, candidateAmountShare, candidateNames, CANDIDATE_INCLUDE, daysOverdue, type BucketKey } from "@/lib/finance";
 import { RunRemindersButton } from "./run-button";
+import { YearSelect } from "./year-select";
 
 export const metadata: Metadata = { title: "Accounting" };
 
@@ -66,8 +67,26 @@ export default async function AccountingPage({
   const today = todayUtc();
   const startOfMonth = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
   const endOfMonth = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0, 23, 59, 59, 999));
-  const startOfYear = new Date(Date.UTC(today.getUTCFullYear(), 0, 1));
-  const endOfYear = new Date(Date.UTC(today.getUTCFullYear(), 11, 31, 23, 59, 59, 999));
+
+  // The year stat card follows the selected period: if a from/to filter is active, it reports the
+  // whole calendar year that filter's "from" falls in (so picking a year from the quick-select shows
+  // that year's total); with no filter, it falls back to the actual current year.
+  const effectiveYear = /^\d{4}/.test(from) ? parseInt(from.slice(0, 4), 10) : today.getUTCFullYear();
+  const startOfYear = new Date(Date.UTC(effectiveYear, 0, 1));
+  const endOfYear = new Date(Date.UTC(effectiveYear, 11, 31, 23, 59, 59, 999));
+
+  // The month stat card: with no filter, the actual current month, same as before. With a from/to
+  // filter active, it switches to reporting exactly that filtered range instead, so it's never stuck
+  // showing today's month total while the rest of the page is scoped to a different period.
+  const hasDateFilter = !!(from || to);
+  const filterRange = monthRangeFilter(from, to);
+  const periodRange = hasDateFilter
+    ? { gte: filterRange?.gte ?? new Date(0), lte: filterRange?.lte ?? new Date() }
+    : { gte: startOfMonth, lte: endOfMonth };
+  const periodLabel = hasDateFilter ? "Received (selected period)" : "Received this month";
+  const yearForFilter = from && to && from === `${from.slice(0, 4)}-01` && to === `${from.slice(0, 4)}-12` && from.slice(0, 4) === to.slice(0, 4) ? from.slice(0, 4) : "";
+  const currentYear = today.getUTCFullYear();
+  const yearOptions = Array.from({ length: 7 }, (_, i) => currentYear - i);
 
   // Shared by the month/year stat cards and the filtered list: narrows by client/candidate when
   // chosen, so the "this month"/"this year" totals still reflect the selected scope. The from/to
@@ -76,9 +95,9 @@ export default async function AccountingPage({
     ...(client ? { clientId: client } : {}),
     ...(candidate ? { invoice: { timesheets: { some: { employeeId: candidate } } } } : {}),
   };
-  const dateRangeWhere = monthRangeFilter(from, to) ? { paidOn: monthRangeFilter(from, to) } : {};
+  const dateRangeWhere = filterRange ? { paidOn: filterRange } : {};
 
-  const [invoices, recentPayments, monthReceived, yearReceived, clients, candidates, filteredPayments, deductionsFiltered, additionalFiltered] =
+  const [invoices, recentPayments, periodReceived, yearReceived, clients, candidates, filteredPayments, deductionsFiltered, additionalFiltered] =
     await Promise.all([
       db.invoice.findMany({
         where: { organizationId: oid, status: { in: ["SENT", "PARTIAL"] } },
@@ -98,7 +117,7 @@ export default async function AccountingPage({
             orderBy: { paidOn: "desc" },
             take: 10,
           }),
-      scopedPaymentTotal(oid, candidate, client, { gte: startOfMonth, lte: endOfMonth }),
+      scopedPaymentTotal(oid, candidate, client, periodRange),
       scopedPaymentTotal(oid, candidate, client, { gte: startOfYear, lte: endOfYear }),
       isTransactions ? db.client.findMany({ where: { organizationId: oid }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : Promise.resolve([]),
       isTransactions
@@ -191,8 +210,8 @@ export default async function AccountingPage({
 
       {isTransactions ? (
         <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard label="Received this month" value={formatMoney(monthReceived)} tone="green" hint={scopeLabel} icon={<Wallet size={18} />} />
-          <StatCard label="Received this year" value={formatMoney(yearReceived)} tone="blue" hint={scopeLabel} icon={<CircleDollarSign size={18} />} />
+          <StatCard label={periodLabel} value={formatMoney(periodReceived)} tone="green" hint={scopeLabel} icon={<Wallet size={18} />} />
+          <StatCard label={`Received in ${effectiveYear}`} value={formatMoney(yearReceived)} tone="blue" hint={scopeLabel} icon={<CircleDollarSign size={18} />} />
           <StatCard label="Deductions (filtered)" value={formatMoney(deductionsFiltered)} tone="slate" hint="Not cash received" icon={<AlertTriangle size={18} />} />
           <StatCard label="Additional amounts (filtered)" value={formatMoney(additionalFiltered)} tone="slate" hint="Not invoice revenue" icon={<CircleDollarSign size={18} />} />
         </div>
@@ -227,6 +246,7 @@ export default async function AccountingPage({
                 <option value="">All candidates</option>
                 {candidates.map((e) => <option key={e.id} value={e.id}>{fullName(e)}</option>)}
               </select>
+              <YearSelect years={yearOptions} selected={yearForFilter} />
               <div className="flex items-center gap-1.5">
                 <input type="month" name="from" defaultValue={from} aria-label="From month" className="control max-w-40" />
                 <span className="self-center text-sm text-slate-400">to</span>

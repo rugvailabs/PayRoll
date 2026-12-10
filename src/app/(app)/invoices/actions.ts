@@ -7,7 +7,7 @@ import { requirePermission } from "@/lib/auth";
 import { audit } from "@/lib/notify";
 import { addDays, formatDate, formatMoney, parseDate, parseMoney, str } from "@/lib/format";
 import { emailInvoice, linesFromTimesheets } from "@/lib/invoicing";
-import { recordPayment } from "@/lib/payments";
+import { recordPayment, sendPaymentReceipt } from "@/lib/payments";
 import { balanceOf } from "@/lib/finance";
 import { issueVerificationCode, verifyCode } from "@/lib/otp";
 
@@ -206,45 +206,63 @@ export async function recordPaymentAction(_: InvState, fd: FormData): Promise<In
   return { ok: `Payment of ${formatMoney(amount)} recorded.` };
 }
 
+/** (Re)sends the payment receipt email — no limit on how many times, e.g. if the client says they never got it. */
+export async function resendPaymentReceiptAction(_: InvState, fd: FormData): Promise<InvState> {
+  const user = await requirePermission("payments.manage");
+  const paymentId = String(fd.get("paymentId"));
+  const result = await sendPaymentReceipt(user.organizationId, paymentId);
+  if (result.error) return { error: result.error };
+  return { ok: "Receipt emailed to the client." };
+}
+
 /** Sends an email OTP to the acting admin before they can reverse or correct a payment. */
 export async function requestPaymentCodeAction(_: InvState, fd: FormData): Promise<InvState> {
   const user = await requirePermission("payments.manage");
   const purpose = String(fd.get("purpose"));
   if (purpose !== "REVERSE_PAYMENT" && purpose !== "CORRECT_PAYMENT") return { error: "Unknown action." };
   const paymentId = String(fd.get("paymentId"));
-  const p = await db.payment.findFirst({ where: { id: paymentId, organizationId: user.organizationId } });
+  const p = await db.payment.findFirst({ where: { id: paymentId, organizationId: user.organizationId }, include: { invoice: { include: { client: true } } } });
   if (!p) return { error: "Payment not found." };
   if (p.reversedAt) return { error: "This payment was already reversed." };
+  const action = purpose === "REVERSE_PAYMENT" ? "reversing" : "correcting";
+  const context = `${action} a ${formatMoney(p.amount)} payment on invoice ${p.invoice.invoiceNumber} for ${p.invoice.client.name}`;
   await issueVerificationCode({
     organizationId: user.organizationId, orgName: user.organization.name,
     userId: user.id, userEmail: user.email, userName: user.name,
-    purpose, relatedId: paymentId,
+    purpose, relatedId: paymentId, context,
   });
   return { ok: "Code sent to your email." };
 }
 
 /** Soft-reverses a payment (and any deduction it carried) after a mandatory reason + verified OTP. */
 async function reverseOnePayment(oid: string, userId: string, paymentId: string, reason: string, auditAction: string) {
-  const p = await db.payment.findFirst({ where: { id: paymentId, organizationId: oid }, include: { invoice: true, adjustments: true } });
+  const p = await db.payment.findFirst({ where: { id: paymentId, organizationId: oid }, include: { adjustments: true } });
   if (!p) return { error: "Payment not found." };
   if (p.reversedAt) return { error: "This payment was already reversed." };
 
   const deductionReversed = p.adjustments.filter((a) => a.type === "DEDUCTION").reduce((a, x) => a + x.amount, 0);
-  const newPaid = Math.max(0, p.invoice.amountPaid - p.amount);
-  const newDeductions = Math.max(0, p.invoice.deductionsTotal - deductionReversed);
-  const settled = newPaid + newDeductions >= p.invoice.total && p.invoice.total > 0;
-  const status = newPaid === 0 && newDeductions === 0 ? "SENT" : !settled ? "PARTIAL" : newDeductions > 0 ? "SETTLED" : "PAID";
 
   // Atomic claim + recompute in one transaction: the updateMany's WHERE reversedAt IS NULL means
   // only one concurrent call can actually flip it, so a double-submission (or the same race on
   // correctPaymentAction, which shares this helper) can't have two calls both pass the check
-  // above and then both apply the invoice recompute.
+  // above and then both apply the invoice recompute. The invoice's current totals are also re-read
+  // fresh INSIDE this transaction (not from a pre-transaction snapshot) so a concurrent payment or
+  // reversal on the same invoice can't have its contribution silently overwritten by this call
+  // computing from stale numbers.
   const alreadyReversed = await db.$transaction(async (tx) => {
     const { count } = await tx.payment.updateMany({
       where: { id: p.id, reversedAt: null },
       data: { reversedAt: new Date(), reversedById: userId, reversalReason: reason },
     });
     if (count === 0) return true;
+    const inv = await tx.invoice.findUniqueOrThrow({ where: { id: p.invoiceId } });
+    const newPaid = Math.max(0, inv.amountPaid - p.amount);
+    const newDeductions = Math.max(0, inv.deductionsTotal - deductionReversed);
+    const settled = newPaid + newDeductions >= inv.total && inv.total > 0;
+    // A VOID invoice stays VOID no matter what the payment math says — voiding is a deliberate admin
+    // action, and reversing a stray payment that was recorded before the void must never silently
+    // resurrect the invoice into SENT/PARTIAL/PAID.
+    const status = inv.status === "VOID" ? "VOID" : newPaid === 0 && newDeductions === 0 ? "SENT" : !settled ? "PARTIAL" : newDeductions > 0 ? "SETTLED" : "PAID";
     await tx.invoice.update({ where: { id: p.invoiceId }, data: { amountPaid: newPaid, deductionsTotal: newDeductions, status } });
     return false;
   });
@@ -319,12 +337,18 @@ export async function correctPaymentAction(_: InvState, fd: FormData): Promise<I
     if (deductionsSum > 0 || additionsSum > 0) return { error: "This payment exactly matches the balance — no deduction or additional amount is needed." };
   }
 
-  await recordPayment(oid, original.invoiceId, {
+  const result = await recordPayment(oid, original.invoiceId, {
     amount, paidOn: paidOn!, method, reference: str(fd.get("reference")), notes: str(fd.get("notes")),
     recordedById: user.id, correctsPaymentId: original.id, adjustments: [...deductions, ...additions],
   });
   revalidatePath(`/invoices/${original.invoiceId}`);
   revalidatePath("/accounting");
+  // The original payment is already reversed at this point, so a failure here must be surfaced
+  // loudly rather than reported as success — otherwise the correction silently never happens while
+  // the user sees a confirmation, and the invoice is left showing the original (now-reversed)
+  // payment's balance as if it were never paid.
+  if (!result) return { error: "The invoice could not be found — the original payment was reversed, but no corrected payment was recorded. Record it manually and investigate." };
+  if (result.duplicate) return { error: "This looks like the same corrected payment submitted twice — the original was reversed, but a matching payment already existed so a duplicate wasn't created. Check the payment history before retrying." };
   return { ok: "Payment corrected." };
 }
 

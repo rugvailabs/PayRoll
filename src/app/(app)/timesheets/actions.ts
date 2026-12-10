@@ -66,6 +66,7 @@ export async function saveTimesheetAction(_: TsState, fd: FormData): Promise<TsS
   if (!isOwner && !isApprover) return { error: "You do not have access to this timesheet." };
   if (!EDITABLE_STATUSES.includes(ts.status)) return { error: "This timesheet can no longer be edited." };
   if (intent === "approve" && !isApprover) return { error: "You cannot approve timesheets." };
+  if (intent === "approve" && isOwner) return { error: "You cannot approve your own timesheet — ask another approver to review it." };
 
   const entries: { workDate: Date; regularMinutes: number; overtimeMinutes: number; leaveMinutes: number; unpaidLeaveMinutes: number }[] = [];
   for (const day of eachDay(ts.periodStart, ts.periodEnd)) {
@@ -239,6 +240,7 @@ export async function reviewTimesheetAction(_: TsState, fd: FormData): Promise<T
 
   if (!isApprover) return { error: "You cannot review timesheets." };
   if (ts.status !== "SUBMITTED") return { error: "Only submitted timesheets can be approved or rejected." };
+  if (decision === "approve" && isOwner) return { error: "You cannot approve your own timesheet — ask another approver to review it." };
   if (decision === "reject" && !note) return { error: "Add a reason so the employee knows what to fix." };
   const approved = decision === "approve";
   await db.timesheet.update({
@@ -286,7 +288,13 @@ export async function bulkApproveAction(fd: FormData) {
   const ids = fd.getAll("ids").map(String);
   if (!ids.length) return;
   const sheets = await db.timesheet.findMany({
-    where: { id: { in: ids }, organizationId: user.organizationId, status: "SUBMITTED" },
+    // Excludes the actor's own timesheet the same way a non-SUBMITTED one is silently excluded —
+    // someone who is both the timesheet's owner and an approver must not be able to approve their
+    // own hours via a batch that also includes other people's.
+    where: {
+      id: { in: ids }, organizationId: user.organizationId, status: "SUBMITTED",
+      ...(user.employee ? { employeeId: { not: user.employee.id } } : {}),
+    },
     include: { employee: true, placement: { include: { client: true } } },
   });
   const now = new Date();

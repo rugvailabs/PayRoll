@@ -53,7 +53,12 @@ export const requireUserAllowLocked = cache(async () => {
     where: { id: session.uid, organizationId: session.oid, isActive: true },
     include: { organization: true, employee: true, client: true },
   });
-  if (!user) redirect("/login");
+  // The session cookie is still cryptographically valid, but the account it points to is gone or
+  // deactivated — plain redirect("/login") would leave that cookie in place, and middleware (which
+  // only checks the cookie's signature, not the DB) would immediately bounce /login back to
+  // homeFor(role), producing an infinite redirect loop. Routing through /api/logout clears the
+  // cookie first, same as the inactive-client path below.
+  if (!user) redirect("/api/logout?reason=inactive");
   return { ...user, role: user.role as Role };
 });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { createPortal } from "react-dom";
+import { createPortal, useFormStatus } from "react-dom";
 import { useActionState, useState } from "react";
 import { Alert, buttonClass, Card, CardHeader, Field, SelectField, TextField } from "@/components/ui";
 import { SubmitButton, useActionToast } from "@/components/ui/client";
@@ -8,7 +8,7 @@ import { PAYMENT_METHODS } from "@/lib/options";
 import { revokeInvoicedTimesheetAction, type TsState } from "@/app/(app)/timesheets/actions";
 import {
   correctPaymentAction, invoiceOpAction, recordPaymentAction, requestPaymentCodeAction,
-  reversePaymentAction, type InvState,
+  resendPaymentReceiptAction, reversePaymentAction, type InvState,
 } from "../actions";
 
 export function InvoiceActions({ id, status, onHold, canVoid, dueDate }: { id: string; status: string; onHold: boolean; canVoid: boolean; dueDate: string }) {
@@ -240,5 +240,26 @@ export function PaymentRowActions({
           document.body,
         )}
     </>
+  );
+}
+
+/** Emails the "payment received" receipt for this payment — can be clicked any number of times. */
+export function ResendReceiptButton({ paymentId }: { paymentId: string }) {
+  const [state, action] = useActionState<InvState, FormData>(resendPaymentReceiptAction, undefined);
+  useActionToast(state);
+  return (
+    <form action={action}>
+      <input type="hidden" name="paymentId" value={paymentId} />
+      <SendButton />
+    </form>
+  );
+}
+
+function SendButton() {
+  const { pending } = useFormStatus();
+  return (
+    <button type="submit" disabled={pending} className="text-xs font-medium text-slate-500 hover:text-brand-600 disabled:opacity-60">
+      {pending ? "Sending…" : "Resend receipt"}
+    </button>
   );
 }

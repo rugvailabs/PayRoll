@@ -7,7 +7,7 @@ import { can, requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { centsToInput, dateToInput, formatDate, formatDateTime, formatMinutes, formatMoney, fullName, todayUtc } from "@/lib/format";
 import { balanceOf, daysOverdue, displayStatus } from "@/lib/finance";
-import { InvoiceActions, PaymentForm, PaymentRowActions, RevokeTimesheet } from "./panels";
+import { InvoiceActions, PaymentForm, PaymentRowActions, ResendReceiptButton, RevokeTimesheet } from "./panels";
 
 export const metadata: Metadata = { title: "Invoice" };
 
@@ -138,6 +138,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
                                 )}
                               />
                               <PaymentRowActions paymentId={p.id} purpose="REVERSE_PAYMENT" amount={(p.amount / 100).toFixed(2)} />
+                              <ResendReceiptButton paymentId={p.id} />
                             </div>
                           )}
                         </td>

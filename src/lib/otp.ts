@@ -21,6 +21,8 @@ export async function issueVerificationCode(opts: {
   userName: string;
   purpose: string;
   relatedId?: string;
+  /** Plain-language description of what this code authorizes, e.g. "reversing a $400.00 payment on invoice INV-1023 for Northwind Health". Shown in the email so the recipient knows exactly what they're approving. */
+  context?: string;
 }) {
   await db.verificationCode.updateMany({
     where: { userId: opts.userId, purpose: opts.purpose, relatedId: opts.relatedId ?? null, consumedAt: null },
@@ -49,9 +51,9 @@ export async function issueVerificationCode(opts: {
       opts.orgName,
       "Verification code",
       `<p>Hello ${esc(opts.userName)},</p>
-       <p>Use this code to confirm the action you just requested. It expires in ${CODE_TTL_MINUTES} minutes.</p>
+       <p>Use this code to confirm ${opts.context ? esc(opts.context) : "the action you just requested"}. It expires in ${CODE_TTL_MINUTES} minutes.</p>
        <p style="font-size:28px;font-weight:700;letter-spacing:4px;margin:16px 0">${esc(code)}</p>
-       <p>If you didn't request this, you can ignore this email.</p>`,
+       <p>If you didn't request this, you can ignore this email — no changes have been made without this code.</p>`,
     ),
   });
 
