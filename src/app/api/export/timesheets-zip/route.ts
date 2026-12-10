@@ -25,16 +25,16 @@ export async function GET(req: Request) {
   );
   if (!allowed.length) return new Response("Not found", { status: 404 });
 
+  // Each timesheet's bundle (PDF render + attachments) is independent of the others, so build
+  // them concurrently instead of one at a time.
+  const bundles = await Promise.all(allowed.map((t) => timesheetBundle(user.organizationId, t.id)));
   const zip = new JSZip();
-  let n = 0;
-  for (const t of allowed) {
-    const bundle = await timesheetBundle(user.organizationId, t.id);
-    if (!bundle || !bundle.files.length) continue;
-    n++;
+  bundles.forEach((bundle, i) => {
+    if (!bundle || !bundle.files.length) return;
     const pdfName = bundle.files.find((f) => f.contentType === "application/pdf")?.filename;
-    const folder = zip.folder(pdfName ? pdfName.replace(/\.pdf$/i, "") : `Timesheet-${n}`)!;
+    const folder = zip.folder(pdfName ? pdfName.replace(/\.pdf$/i, "") : `Timesheet-${i + 1}`)!;
     for (const f of bundle.files) folder.file(f.filename, f.content);
-  }
+  });
   const data = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
   return new Response(new Uint8Array(data), {
     headers: {

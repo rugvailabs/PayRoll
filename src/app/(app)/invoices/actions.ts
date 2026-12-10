@@ -192,13 +192,17 @@ export async function recordPaymentAction(_: InvState, fd: FormData): Promise<In
     if (deductionsSum > 0 || additionsSum > 0) return { error: "This payment exactly matches the balance — no deduction or additional amount is needed." };
   }
 
-  await recordPayment(oid, id, {
+  const result = await recordPayment(oid, id, {
     amount, paidOn: paidOn!, method, reference: str(fd.get("reference")), notes: str(fd.get("notes")),
     recordedById: user.id, sendReceipt: fd.get("sendReceipt") === "on",
     adjustments: [...deductions, ...additions],
   });
   revalidatePath(`/invoices/${id}`);
-  revalidatePath("/receivables");
+  revalidatePath("/accounting");
+  if (result?.duplicate) return { ok: "This looks like the same payment submitted twice — it was already recorded, so it wasn't entered again." };
+  if (result && "receiptFailed" in result && result.receiptFailed) {
+    return { ok: `Payment of ${formatMoney(amount)} recorded, but the receipt email to the client failed to send. Check the Email Outbox.` };
+  }
   return { ok: `Payment of ${formatMoney(amount)} recorded.` };
 }
 
@@ -231,10 +235,21 @@ async function reverseOnePayment(oid: string, userId: string, paymentId: string,
   const settled = newPaid + newDeductions >= p.invoice.total && p.invoice.total > 0;
   const status = newPaid === 0 && newDeductions === 0 ? "SENT" : !settled ? "PARTIAL" : newDeductions > 0 ? "SETTLED" : "PAID";
 
-  await db.$transaction([
-    db.payment.update({ where: { id: p.id }, data: { reversedAt: new Date(), reversedById: userId, reversalReason: reason } }),
-    db.invoice.update({ where: { id: p.invoiceId }, data: { amountPaid: newPaid, deductionsTotal: newDeductions, status } }),
-  ]);
+  // Atomic claim + recompute in one transaction: the updateMany's WHERE reversedAt IS NULL means
+  // only one concurrent call can actually flip it, so a double-submission (or the same race on
+  // correctPaymentAction, which shares this helper) can't have two calls both pass the check
+  // above and then both apply the invoice recompute.
+  const alreadyReversed = await db.$transaction(async (tx) => {
+    const { count } = await tx.payment.updateMany({
+      where: { id: p.id, reversedAt: null },
+      data: { reversedAt: new Date(), reversedById: userId, reversalReason: reason },
+    });
+    if (count === 0) return true;
+    await tx.invoice.update({ where: { id: p.invoiceId }, data: { amountPaid: newPaid, deductionsTotal: newDeductions, status } });
+    return false;
+  });
+  if (alreadyReversed) return { error: "This payment was already reversed." };
+
   await audit(oid, userId, auditAction, "Invoice", p.invoiceId, `${formatMoney(p.amount)} · ${reason}`);
   return { ok: true as const, invoiceId: p.invoiceId };
 }
@@ -253,7 +268,7 @@ export async function reversePaymentAction(_: InvState, fd: FormData): Promise<I
   const result = await reverseOnePayment(oid, user.id, paymentId, reason, "REVERSE_PAYMENT");
   if ("error" in result) return { error: result.error };
   revalidatePath(`/invoices/${result.invoiceId}`);
-  revalidatePath("/receivables");
+  revalidatePath("/accounting");
   return { ok: "Payment reversed." };
 }
 
@@ -292,16 +307,24 @@ export async function correctPaymentAction(_: InvState, fd: FormData): Promise<I
   const deductionsSum = deductions.reduce((a, d) => a + d.amount, 0);
   const additionsSum = additions.reduce((a, d) => a + d.amount, 0);
   const remaining = balanceOf(inv);
-  const gap = remaining - amount;
-  if (gap > 0 && deductionsSum > gap) return { error: `Deductions cannot exceed the shortfall of ${formatMoney(gap)}.` };
-  if (gap < 0 && additionsSum !== -gap) return { error: `Categorize the full ${formatMoney(-gap)} excess as additional amount(s).` };
+  const gap = remaining - amount; // positive = short, negative = overpaid
+  if (gap > 0) {
+    if (additionsSum > 0) return { error: "There's no excess to explain — this payment is short, not over. Remove the additional amount(s) or use a deduction instead." };
+    if (deductionsSum > gap) return { error: `Deductions (${formatMoney(deductionsSum)}) cannot exceed the shortfall of ${formatMoney(gap)}.` };
+  } else if (gap < 0) {
+    const excess = -gap;
+    if (deductionsSum > 0) return { error: "There's no shortfall to deduct — this payment exceeds the balance. Remove the deduction(s) or use an additional amount instead." };
+    if (additionsSum !== excess) return { error: `The amount received is ${formatMoney(excess)} above the balance — categorize all of it as additional amount(s) (currently ${formatMoney(additionsSum)} explained).` };
+  } else {
+    if (deductionsSum > 0 || additionsSum > 0) return { error: "This payment exactly matches the balance — no deduction or additional amount is needed." };
+  }
 
   await recordPayment(oid, original.invoiceId, {
     amount, paidOn: paidOn!, method, reference: str(fd.get("reference")), notes: str(fd.get("notes")),
     recordedById: user.id, correctsPaymentId: original.id, adjustments: [...deductions, ...additions],
   });
   revalidatePath(`/invoices/${original.invoiceId}`);
-  revalidatePath("/receivables");
+  revalidatePath("/accounting");
   return { ok: "Payment corrected." };
 }
 
@@ -310,13 +333,12 @@ export async function sendInvoicesAction(fd: FormData) {
   const user = await requirePermission("invoices.manage");
   const ids = fd.getAll("ids").map(String);
   const drafts = await db.invoice.findMany({ where: { id: { in: ids }, organizationId: user.organizationId, status: "DRAFT" }, select: { id: true } });
-  let sent = 0, failed = 0;
-  for (const d of drafts) {
-    const r = await emailInvoice(user.organizationId, d.id);
-    if (r.status === "FAILED") failed++;
-    else sent++;
-    await audit(user.organizationId, user.id, "SEND", "Invoice", d.id);
-  }
+  // Each invoice's send is fully independent (its own PDF render, ZIP, and SMTP call) — no shared
+  // state between them, so there's no reason to wait on each one before starting the next.
+  const results = await Promise.all(drafts.map((d) => emailInvoice(user.organizationId, d.id)));
+  const failed = results.filter((r) => r.status === "FAILED").length;
+  const sent = results.length - failed;
+  await Promise.all(drafts.map((d) => audit(user.organizationId, user.id, "SEND", "Invoice", d.id)));
   revalidatePath("/invoices");
   redirect(`/invoices?status=${failed ? "DRAFT" : "OPEN"}&sent=${sent}${failed ? `&failed=${failed}` : ""}`);
 }

@@ -120,7 +120,7 @@ export async function runPaymentReminders(organizationId: string) {
             `<p>${overdueAll.length} invoice(s) are past due, totaling <b>${formatMoney(total)}</b>.</p>
              <table width="100%" cellpadding="6" style="border-collapse:collapse;font-size:13px">
              <tr style="background:#f3f4f6"><th align="left">Client</th><th align="left">Invoice</th><th align="right">Days</th><th align="right">Balance</th></tr>${rows}</table>`,
-            { label: "Open aging report", url: `${process.env.APP_URL}/receivables` },
+            { label: "Open aging report", url: `${process.env.APP_URL}/accounting` },
           ),
         });
       }

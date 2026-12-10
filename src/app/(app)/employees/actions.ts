@@ -9,6 +9,10 @@ import { audit } from "@/lib/notify";
 import { syncSeats } from "@/lib/billing";
 import { parseDate, parseMoney, str } from "@/lib/format";
 
+// Same sanity ceiling used on the Placements form — catches a fat-fingered extra digit before it
+// becomes a permanent line item on an invoice.
+const MAX_HOURLY_RATE_CENTS = 1_000_000; // $10,000.00/hr
+
 export type EmployeeFormState =
   | {
       error?: string;
@@ -146,9 +150,13 @@ export async function createEmployeeAction(_: EmployeeFormState, fd: FormData): 
     if (!client) fe.placementClientId = "Choose a client";
     if (!startDate) fe.placementStart = "Start date is required";
     if (isNaN(billRate) || billRate <= 0) fe.placementBillRate = "Enter the bill rate";
+    else if (billRate > MAX_HOURLY_RATE_CENTS) fe.placementBillRate = "That rate looks too high — check for an extra digit.";
     if (isNaN(payRate) || payRate <= 0) fe.placementPayRate = "Enter the pay rate";
+    else if (payRate > MAX_HOURLY_RATE_CENTS) fe.placementPayRate = "That rate looks too high — check for an extra digit.";
     if (isNaN(otBill)) fe.placementOtBillRate = "Invalid amount";
+    else if (otBill > MAX_HOURLY_RATE_CENTS) fe.placementOtBillRate = "That rate looks too high — check for an extra digit.";
     if (isNaN(otPay)) fe.placementOtPayRate = "Invalid amount";
+    else if (otPay > MAX_HOURLY_RATE_CENTS) fe.placementOtPayRate = "That rate looks too high — check for an extra digit.";
     if (client && startDate && !isNaN(billRate) && !isNaN(payRate)) {
       placement = {
         clientId: client.id, startDate, billRate, payRate,
@@ -245,6 +253,15 @@ export async function updateEmployeeAction(_: EmployeeFormState, fd: FormData): 
           // Terminated/inactive employees lose portal access.
           ...(data.status !== "ACTIVE" ? { isActive: false } : {}),
         },
+      });
+    }
+    // A terminated/inactive employee shouldn't keep an ACTIVE placement — otherwise they can
+    // still be picked for a new timesheet period, and client/placement lists keep showing them
+    // as currently assigned indefinitely.
+    if (data.status !== "ACTIVE") {
+      await tx.placement.updateMany({
+        where: { employeeId: id, status: "ACTIVE" },
+        data: { status: "ENDED", endDate: new Date() },
       });
     }
   });
@@ -410,6 +427,8 @@ export async function bulkTerminateAction(fd: FormData) {
     await db.$transaction([
       db.employee.update({ where: { id: e.id }, data: { status: "TERMINATED", terminationDate: e.terminationDate ?? now } }),
       ...(e.user ? [db.user.update({ where: { id: e.user.id }, data: { isActive: false } })] : []),
+      // Same as the single-employee edit: a terminated employee shouldn't keep an ACTIVE placement.
+      db.placement.updateMany({ where: { employeeId: e.id, status: "ACTIVE" }, data: { status: "ENDED", endDate: now } }),
     ]);
     await audit(oid, admin.id, "TERMINATE", "Employee", e.id, "bulk");
     terminated++;

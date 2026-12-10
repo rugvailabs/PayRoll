@@ -9,13 +9,19 @@ export type DocFile = { filename: string; content: Uint8Array; contentType: stri
 
 const safeName = (s: string) => s.replace(/[^A-Za-z0-9._ -]+/g, "_").replace(/\s+/g, "-").slice(0, 80);
 
+const TIMESHEET_PDF_INCLUDE = { employee: true, placement: { include: { client: true } }, entries: true, attachments: true, organization: true } as const;
+type TimesheetForPdf = NonNullable<Awaited<ReturnType<typeof db.timesheet.findFirst<{ include: typeof TIMESHEET_PDF_INCLUDE }>>>>;
+
 /** Generated PDF of one timesheet (daily hours + approval). */
 export async function buildTimesheetPdf(organizationId: string, timesheetId: string): Promise<DocFile | null> {
-  const ts = await db.timesheet.findFirst({
-    where: { id: timesheetId, organizationId },
-    include: { employee: true, placement: { include: { client: true } }, entries: true, attachments: true, organization: true },
-  });
+  const ts = await db.timesheet.findFirst({ where: { id: timesheetId, organizationId }, include: TIMESHEET_PDF_INCLUDE });
   if (!ts) return null;
+  return renderTimesheetPdf(ts);
+}
+
+/** Same rendering as buildTimesheetPdf, but for a timesheet row the caller already has loaded
+ *  (with the same shape) — avoids re-fetching one row at a time in a loop. */
+async function renderTimesheetPdf(ts: TimesheetForPdf): Promise<DocFile> {
   const byDay = new Map(ts.entries.map((e) => [dateToInput(e.workDate), e]));
   const bytes = await timesheetPdf({
     org: ts.organization,
@@ -73,12 +79,12 @@ export async function invoiceBundle(organizationId: string, invoiceId: string) {
   const files: DocFile[] = [{ filename: `${loaded.inv.invoiceNumber}.pdf`, content: loaded.bytes, contentType: "application/pdf" }];
   const timesheets = await db.timesheet.findMany({
     where: { organizationId, invoiceId },
-    include: { attachments: true, employee: true },
+    include: TIMESHEET_PDF_INCLUDE,
     orderBy: { periodStart: "asc" },
   });
   for (const t of timesheets) {
-    const pdf = await buildTimesheetPdf(organizationId, t.id);
-    if (pdf) files.push(pdf);
+    const pdf = await renderTimesheetPdf(t);
+    files.push(pdf);
     for (const a of t.attachments) {
       try {
         const content = await readUpload(organizationId, a.storedName);

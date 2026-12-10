@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "./db";
 import { audit, notifyClientUsers, notifyRoles } from "./notify";
 import { emailLayout, esc, sendEmail } from "./email";
+import { balanceOf } from "./finance";
 import { formatDate, formatMoney } from "./format";
 
 type Adjustment = { type: "DEDUCTION" | "ADDITIONAL"; amount: number; reason: string };
@@ -30,6 +31,14 @@ export async function recordPayment(
   // Idempotency: a webhook can be delivered more than once for the same checkout session.
   if (data.reference) {
     const dup = await db.payment.findFirst({ where: { invoiceId, reference: data.reference } });
+    if (dup) return { inv, duplicate: true as const };
+  } else {
+    // No reference to key off (common for a manually recorded check/cash payment) — fall back to
+    // a short time-window check so a double-click or slow-network retry doesn't record the same
+    // payment twice silently.
+    const dup = await db.payment.findFirst({
+      where: { invoiceId, amount: data.amount, recordedById: data.recordedById, createdAt: { gte: new Date(Date.now() - 10_000) } },
+    });
     if (dup) return { inv, duplicate: true as const };
   }
 
@@ -72,8 +81,9 @@ export async function recordPayment(
     body: `${formatMoney(data.amount)} received${settled ? " · paid in full" : ` · balance ${formatMoney(balance)}`}`,
     link: `/client/invoices/${invoiceId}`,
   });
+  let receiptFailed = false;
   if (data.sendReceipt) {
-    await sendEmail({
+    const receipt = await sendEmail({
       organizationId,
       to: inv.client.billingEmail,
       cc: inv.client.billingCcEmails,
@@ -88,8 +98,9 @@ export async function recordPayment(
          <p>${settled ? "This invoice is now paid in full." : `Remaining balance: <b>${formatMoney(balance)}</b>.`}</p>`,
       ),
     });
+    receiptFailed = receipt.status === "FAILED";
   }
-  return { inv, payment, newPaid, newDeductions, status, duplicate: false as const };
+  return { inv, payment, newPaid, newDeductions, status, duplicate: false as const, receiptFailed };
 }
 
 /** Handles a completed one-time Stripe Checkout Session created for an invoice ("Pay this invoice"). */
@@ -102,13 +113,31 @@ export async function handleStripeInvoiceCheckout(session: {
   const invoiceId = session.metadata?.invoiceId;
   const organizationId = session.metadata?.organizationId;
   if (!invoiceId || !organizationId || !session.amount_total) return;
+  const amount = session.amount_total;
+
+  // The client can choose to pay more than the invoice's balance (the pay page lets them edit
+  // the amount), and the checkout session's price is also fixed the moment they open the pay
+  // link — long before they actually complete payment — so the balance can shift before they pay.
+  // Re-check the live balance now, right before applying the payment, rather than trusting the
+  // frozen checkout amount: any excess over the current balance is recorded as an audited
+  // "additional amount" instead of silently inflating invoice revenue.
+  const inv = await db.invoice.findFirst({ where: { id: invoiceId, organizationId } });
+  const excess = inv ? Math.max(0, amount - balanceOf(inv)) : 0;
+
   await recordPayment(organizationId, invoiceId, {
-    amount: session.amount_total,
+    amount,
     paidOn: new Date(),
     method: "CARD",
     reference: typeof session.payment_intent === "string" ? session.payment_intent : session.id,
     notes: "Paid online via Stripe",
     recordedById: "stripe",
     sendReceipt: true,
+    adjustments: excess > 0
+      ? [{
+          type: "ADDITIONAL",
+          amount: excess,
+          reason: "Amount received exceeds the invoice balance at the time of payment — either the client chose to pay more than was owed, or the balance changed (another payment/deduction) between opening the pay link and completing checkout. Review and update this reason as needed.",
+        }]
+      : [],
   });
 }

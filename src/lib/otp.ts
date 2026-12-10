@@ -81,6 +81,12 @@ export async function verifyCode(opts: {
     return { ok: false, error: left > 0 ? `Incorrect code. ${left} attempt(s) left.` : "Incorrect code. No attempts left — request a new code." };
   }
 
-  await db.verificationCode.update({ where: { id: row.id }, data: { consumedAt: new Date() } });
+  // Atomic consume: only succeeds if the row is still unconsumed at write time, so two
+  // concurrent submissions of the same correct code can't both pass verification.
+  const { count } = await db.verificationCode.updateMany({
+    where: { id: row.id, consumedAt: null },
+    data: { consumedAt: new Date() },
+  });
+  if (count === 0) return { ok: false, error: "This code was already used. Request a new one." };
   return { ok: true };
 }

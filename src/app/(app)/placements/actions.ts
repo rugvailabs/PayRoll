@@ -9,6 +9,11 @@ import { parseDate, parseMoney, str } from "@/lib/format";
 
 export type PlacementFormState = { error?: string; fieldErrors?: Record<string, string> } | undefined;
 
+// Generous sanity ceiling on hourly rates — high enough to never block a real rate, but catches a
+// fat-fingered extra digit (e.g. $10,000.00 typed as $100,000.00) before it becomes a permanent
+// line item on an invoice.
+const MAX_HOURLY_RATE_CENTS = 1_000_000; // $10,000.00/hr
+
 export async function savePlacementAction(_: PlacementFormState, fd: FormData): Promise<PlacementFormState> {
   const user = await requirePermission("placements.manage");
   const oid = user.organizationId;
@@ -37,9 +42,13 @@ export async function savePlacementAction(_: PlacementFormState, fd: FormData): 
   const otBillRate = parseMoney(fd.get("otBillRate"));
   const otPayRate = parseMoney(fd.get("otPayRate"));
   if (isNaN(billRate) || billRate <= 0) fe.billRate = "Enter the hourly bill rate";
+  else if (billRate > MAX_HOURLY_RATE_CENTS) fe.billRate = "That rate looks too high — check for an extra digit.";
   if (isNaN(payRate) || payRate <= 0) fe.payRate = "Enter the hourly pay rate";
+  else if (payRate > MAX_HOURLY_RATE_CENTS) fe.payRate = "That rate looks too high — check for an extra digit.";
   if (isNaN(otBillRate)) fe.otBillRate = "Invalid amount";
+  else if (otBillRate > MAX_HOURLY_RATE_CENTS) fe.otBillRate = "That rate looks too high — check for an extra digit.";
   if (isNaN(otPayRate)) fe.otPayRate = "Invalid amount";
+  else if (otPayRate > MAX_HOURLY_RATE_CENTS) fe.otPayRate = "That rate looks too high — check for an extra digit.";
   const freq = str(fd.get("timesheetFrequency")) ?? "MONTHLY";
   if (!["WEEKLY", "BIWEEKLY", "SEMIMONTHLY", "MONTHLY"].includes(freq)) fe.timesheetFrequency = "Invalid";
 

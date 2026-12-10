@@ -94,7 +94,7 @@ export default async function ClientDashboard() {
         <Card>
           <CardHeader title="Our consultants" actions={<Link href="/client/employees" className="text-sm text-brand-600 hover:underline">All</Link>} />
           {placements.length === 0 ? (
-            <p className="p-5 text-sm text-slate-500">No active consultants.</p>
+            <EmptyState title="No active consultants" description="Consultants placed with you will appear here." icon={<Users size={22} />} />
           ) : (
             <ul className="divide-y divide-slate-100">
               {placements.slice(0, 6).map((p) => (
@@ -138,7 +138,7 @@ export default async function ClientDashboard() {
         <Card>
           <CardHeader title="Recent payments" />
           {payments.length === 0 ? (
-            <p className="p-5 text-sm text-slate-500">No payments recorded yet.</p>
+            <EmptyState title="No payments recorded yet" icon={<CircleDollarSign size={22} />} />
           ) : (
             <ul className="divide-y divide-slate-100">
               {payments.map((p) => (

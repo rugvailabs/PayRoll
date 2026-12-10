@@ -56,13 +56,26 @@ async function StaffDashboard({ oid, role }: { oid: string; role: Role }) {
   const finance = can(role, "payments.manage");
   const sixAgo = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 5, 1));
 
-  const [activeEmployees, activeClients, pendingTs, approvedUninvoiced, openInvoices, recentTs, recentActivity, invoices6, payments6] =
+  const [activeEmployees, activeClients, pendingTs, approvedUninvoiced, openInvoices, overdueTop, recentTs, recentActivity, invoices6, payments6] =
     await Promise.all([
       db.employee.count({ where: { organizationId: oid, status: "ACTIVE" } }),
       db.client.count({ where: { organizationId: oid, status: "ACTIVE" } }),
       db.timesheet.count({ where: { organizationId: oid, status: "SUBMITTED" } }),
       db.timesheet.count({ where: { organizationId: oid, status: "APPROVED", invoiceId: null } }),
-      db.invoice.findMany({ where: { organizationId: oid, status: { in: ["SENT", "PARTIAL"] } }, include: { client: true }, orderBy: { dueDate: "asc" } }),
+      // Scalars only (no client join) — this feeds the outstanding/overdue/aging-bucket totals,
+      // which need every open invoice to stay correct, so it isn't capped. The rendered "Overdue
+      // client payments" table below only ever shows its first 6 rows, fetched separately.
+      db.invoice.findMany({
+        where: { organizationId: oid, status: { in: ["SENT", "PARTIAL"] } },
+        select: { id: true, invoiceNumber: true, total: true, amountPaid: true, deductionsTotal: true, dueDate: true, status: true, onHold: true },
+        orderBy: { dueDate: "asc" },
+      }),
+      db.invoice.findMany({
+        where: { organizationId: oid, status: { in: ["SENT", "PARTIAL"] }, dueDate: { lt: today } },
+        include: { client: true },
+        orderBy: { dueDate: "asc" },
+        take: 6,
+      }),
       db.timesheet.findMany({
         where: { organizationId: oid, status: "SUBMITTED" },
         include: { employee: true, placement: { include: { client: true } } },
@@ -115,14 +128,14 @@ async function StaffDashboard({ oid, role }: { oid: string; role: Role }) {
         />
         {finance ? (
           <>
-            <StatCard label="Outstanding receivables" value={formatMoney(outstanding)} hint={`${openInvoices.length} open invoice(s)`} tone="slate" icon={<CircleDollarSign size={18} />} href="/receivables" />
+            <StatCard label="Outstanding receivables" value={formatMoney(outstanding)} hint={`${openInvoices.length} open invoice(s)`} tone="slate" icon={<CircleDollarSign size={18} />} href="/accounting" />
             <StatCard
               label="Unpaid over 30 days"
               value={formatMoney(over30Amt)}
               hint={over30.length ? `${over30.length} invoice(s) need follow-up` : "No long-overdue invoices"}
               tone={over30Amt ? "red" : "green"}
               icon={<AlertTriangle size={18} />}
-              href="/receivables?min=30"
+              href="/accounting?min=30"
             />
           </>
         ) : (
@@ -149,7 +162,7 @@ async function StaffDashboard({ oid, role }: { oid: string; role: Role }) {
             <div className="px-5 pb-4 pt-4"><BillingChart data={months} /></div>
           </Card>
           <Card>
-            <CardHeader title="Receivables aging" subtitle="Open balance by days past due" actions={<Link href="/receivables" className="text-[13px] font-medium text-brand-600 hover:underline">Details</Link>} />
+            <CardHeader title="Receivables aging" subtitle="Open balance by days past due" actions={<Link href="/accounting" className="text-[13px] font-medium text-brand-600 hover:underline">Details</Link>} />
             <div className="p-5">
               <BarList rows={AGING_BUCKETS.map((b) => ({ label: b.label, value: buckets[b.key], emphasis: b.key !== "current" && b.key !== "1-30" }))} />
               <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4 text-sm">
@@ -210,7 +223,7 @@ async function StaffDashboard({ oid, role }: { oid: string; role: Role }) {
       <div className="grid gap-6 xl:grid-cols-3">
         {finance && (
           <Card className="xl:col-span-2">
-            <CardHeader title="Overdue client payments" subtitle="Oldest first" actions={<Link href="/receivables" className="text-[13px] font-medium text-brand-600 hover:underline">Aging report</Link>} />
+            <CardHeader title="Overdue client payments" subtitle="Oldest first" actions={<Link href="/accounting" className="text-[13px] font-medium text-brand-600 hover:underline">Aging report</Link>} />
             {overdue.length === 0 ? (
               <EmptyState title="No overdue payments" description="Every client is paid up to date." icon={<CircleDollarSign size={22} />} />
             ) : (
@@ -218,7 +231,7 @@ async function StaffDashboard({ oid, role }: { oid: string; role: Role }) {
                 <table className="data-table">
                   <thead><tr><th>Client</th><th>Invoice</th><th>Due date</th><th className="text-right">Days overdue</th><th className="text-right">Balance</th></tr></thead>
                   <tbody>
-                    {overdue.slice(0, 6).map((i) => {
+                    {overdueTop.map((i) => {
                       const d = daysOverdue(i, today);
                       return (
                         <tr key={i.id}>
@@ -242,7 +255,7 @@ async function StaffDashboard({ oid, role }: { oid: string; role: Role }) {
         <Card className={finance ? "" : "xl:col-span-3"}>
           <CardHeader title="Recent activity" />
           {recentActivity.length === 0 ? (
-            <p className="p-5 text-sm text-slate-500">No activity yet.</p>
+            <EmptyState title="No activity yet" description="Actions taken across the organization will show up here." icon={<Clock size={22} />} />
           ) : (
             <ol className="relative px-5 py-4">
               <span className="absolute bottom-6 left-[27px] top-6 w-px bg-slate-200" aria-hidden />

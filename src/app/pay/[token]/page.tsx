@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
-import { Alert, Badge, buttonClass, Card, CardBody, CardHeader, DescList } from "@/components/ui";
+import { Alert, Badge, Card, CardBody, CardHeader, DescList } from "@/components/ui";
 import { db } from "@/lib/db";
 import { formatDate, formatMoney } from "@/lib/format";
 import { balanceOf, displayStatus } from "@/lib/finance";
+import { PayForm } from "./pay-form";
 
 export const metadata: Metadata = { title: "Pay invoice" };
 
@@ -19,10 +20,10 @@ export default async function PayInvoicePage({
   searchParams,
 }: {
   params: Promise<{ token: string }>;
-  searchParams: Promise<{ paid?: string }>;
+  searchParams: Promise<{ paid?: string; amountError?: string }>;
 }) {
   const { token } = await params;
-  const { paid } = await searchParams;
+  const { paid, amountError } = await searchParams;
   const inv = await db.invoice.findFirst({
     where: { payToken: token },
     include: { client: true, organization: true },
@@ -85,14 +86,15 @@ export default async function PayInvoicePage({
               <Alert tone="success">Payment submitted! It can take a few seconds to show as received here.</Alert>
             </div>
           )}
+          {amountError && (
+            <div className="mb-6">
+              <Alert tone="error">Enter a valid amount greater than $0.00.</Alert>
+            </div>
+          )}
           {process.env.STRIPE_SECRET_KEY && (
             <Card className="mb-6">
               <CardBody>
-                <form action={`/api/pay/${token}/checkout`} method="post">
-                  <button type="submit" className={`${buttonClass("primary", "lg")} w-full`}>
-                    Pay {formatMoney(balance)} now by card
-                  </button>
-                </form>
+                <PayForm token={token} balance={balance} />
               </CardBody>
             </Card>
           )}

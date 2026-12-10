@@ -24,7 +24,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
   const oid = user.organizationId;
   const sp = await searchParams;
   const { status = "OPEN", q = "", candidate = "", client = "", from = "", to = "" } = sp;
-  const canRevoke = can(user.role, "timesheets.approve") && status !== "PAID" && status !== "VOID";
+  const canRevoke = can(user.role, "timesheets.approve") && status !== "PAID" && status !== "VOID" && status !== "SETTLED";
   const today = todayUtc();
 
   const [invoices, candidates, clients, draftCount] = await Promise.all([
@@ -76,7 +76,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
       )}
       {sp.revoked && (
         <div className="mb-4">
-          <Alert tone="success">Timesheet revoked. That was the invoice's only line, so the invoice was removed. The employee can now update and resubmit it.</Alert>
+          <Alert tone="success">Timesheet revoked. That was the invoice&apos;s only line, so the invoice was removed. The employee can now update and resubmit it.</Alert>
         </div>
       )}
       {sp.bulkRevoked !== undefined && (

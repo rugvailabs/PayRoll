@@ -125,14 +125,19 @@ export async function emailInvoice(organizationId: string, id: string, kind: "IN
       logoUrl,
     ),
   });
-  if (inv.status === "DRAFT") {
-    await db.invoice.update({ where: { id }, data: { status: "SENT", sentAt: new Date() } });
+  // Only mark it sent (and notify the client) if the email actually went out — otherwise a failed
+  // send would still flip the invoice to SENT, dropping it out of the Drafts filter the admin is
+  // sent back to in order to retry it.
+  if (result.status !== "FAILED") {
+    if (inv.status === "DRAFT") {
+      await db.invoice.update({ where: { id }, data: { status: "SENT", sentAt: new Date() } });
+    }
+    await notifyClientUsers(organizationId, inv.clientId, {
+      type: "INVOICE_SENT",
+      title: `Invoice ${inv.invoiceNumber}`,
+      body: `${formatMoney(balanceOf(inv))} due ${formatDate(inv.dueDate)}`,
+      link: `/client/invoices/${inv.id}`,
+    });
   }
-  await notifyClientUsers(organizationId, inv.clientId, {
-    type: "INVOICE_SENT",
-    title: `Invoice ${inv.invoiceNumber}`,
-    body: `${formatMoney(balanceOf(inv))} due ${formatDate(inv.dueDate)}`,
-    link: `/client/invoices/${inv.id}`,
-  });
   return result;
 }

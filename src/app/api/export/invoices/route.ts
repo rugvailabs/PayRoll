@@ -21,6 +21,10 @@ export async function GET(req: Request) {
     }),
     include: { client: true, timesheets: { select: { employee: { select: { firstName: true, middleName: true, lastName: true } } } } },
     orderBy: { issueDate: "desc" },
+    // An export's whole point is to get everything matching the filter, even past the page's own
+    // 500-row display cap — so this is a generous safety ceiling against a truly pathological
+    // unbounded read, not a pagination limit matching the page.
+    take: 5000,
   });
   const today = todayUtc();
   const body = toCsv(

@@ -8,7 +8,7 @@ import { resetToTempPassword, sendInvite } from "@/lib/accounts";
 import { deleteUpload, saveUpload } from "@/lib/files";
 import { str } from "@/lib/format";
 
-export type SetState = { error?: string; ok?: string } | undefined;
+export type SetState = { error?: string; fieldErrors?: Record<string, string>; ok?: string } | undefined;
 
 export type StaffState =
   | { error?: string; fieldErrors?: Record<string, string>; ok?: string; tempPassword?: string; values?: Record<string, string> }
@@ -99,15 +99,18 @@ const LOGO_TYPES = new Set(["image/png", "image/jpeg"]);
 
 export async function saveOrgAction(_: SetState, fd: FormData): Promise<SetState> {
   const user = await requirePermission("settings.manage");
+  const fe: Record<string, string> = {};
+
   const name = str(fd.get("name"));
-  if (!name) return { error: "Organization name is required." };
+  if (!name) fe.name = "Organization name is required.";
   const terms = Number(fd.get("defaultTermsDays"));
-  if (!Number.isInteger(terms) || terms < 0 || terms > 365) return { error: "Default terms must be 0–365 days." };
+  if (!Number.isInteger(terms) || terms < 0 || terms > 365) fe.defaultTermsDays = "Must be 0–365 days.";
   const nextNo = Number(fd.get("nextInvoiceNo"));
-  if (!Number.isInteger(nextNo) || nextNo < 1) return { error: "Next invoice number must be a positive number." };
+  if (!Number.isInteger(nextNo) || nextNo < 1) fe.nextInvoiceNo = "Must be a positive number.";
   const offsetsRaw = String(fd.get("reminderOffsets") ?? "");
   const offsets = offsetsRaw.split(",").map((s) => s.trim()).filter(Boolean);
-  if (offsets.some((o) => !/^-?\d{1,3}$/.test(o))) return { error: "Reminder schedule must be numbers separated by commas, e.g. -3,0,7,15,30." };
+  if (offsets.some((o) => !/^-?\d{1,3}$/.test(o))) fe.reminderOffsets = "Must be numbers separated by commas, e.g. -3,0,7,15,30.";
+  if (Object.keys(fe).length) return { fieldErrors: fe, error: "Please fix the highlighted fields." };
 
   const org = await db.organization.findUniqueOrThrow({ where: { id: user.organizationId }, select: { logoFileName: true } });
   let logoFileName = org.logoFileName;
@@ -126,7 +129,7 @@ export async function saveOrgAction(_: SetState, fd: FormData): Promise<SetState
   await db.organization.update({
     where: { id: user.organizationId },
     data: {
-      name,
+      name: name!,
       email: str(fd.get("email")),
       phone: str(fd.get("phone")),
       address: str(fd.get("address")),

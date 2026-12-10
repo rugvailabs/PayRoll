@@ -41,20 +41,20 @@ export async function startTimesheetAction(fd: FormData) {
   if (!isOwner && !isApprover) redirect("/dashboard?denied=1");
 
   const period = periodFor(placement.timesheetFrequency, startInput);
-  let ts = await db.timesheet.findUnique({
+  // Atomic find-or-create: a plain findUnique-then-create here would let two concurrent
+  // submissions (double-click, two tabs) both pass the "doesn't exist yet" check and the second
+  // create throw on the unique constraint. upsert collapses that into one atomic operation.
+  const ts = await db.timesheet.upsert({
     where: { placementId_periodStart_periodEnd: { placementId, periodStart: period.start, periodEnd: period.end } },
+    update: {},
+    create: {
+      organizationId: user.organizationId,
+      employeeId: placement.employeeId,
+      placementId,
+      periodStart: period.start,
+      periodEnd: period.end,
+    },
   });
-  if (!ts) {
-    ts = await db.timesheet.create({
-      data: {
-        organizationId: user.organizationId,
-        employeeId: placement.employeeId,
-        placementId,
-        periodStart: period.start,
-        periodEnd: period.end,
-      },
-    });
-  }
   redirect(editorPath(ts.id, isOwner, isApprover));
 }
 
@@ -165,7 +165,7 @@ export async function uploadAttachmentAction(_: TsState, fd: FormData): Promise<
   if (!EDITABLE_STATUSES.includes(ts.status)) return { error: "This timesheet can no longer be edited." };
   const file = fd.get("file");
   if (!(file instanceof File)) return { error: "Choose a file to upload." };
-  const err = validateUpload(file);
+  const err = await validateUpload(file);
   if (err) return { error: err };
   if (ts.attachments.length >= 10) return { error: "Maximum 10 attachments per timesheet." };
   const storedName = await saveUpload(user.organizationId, file);
@@ -294,16 +294,21 @@ export async function bulkApproveAction(fd: FormData) {
     where: { id: { in: sheets.map((s) => s.id) } },
     data: { status: "APPROVED", reviewedAt: now, reviewedById: user.id, reviewedByName: user.name },
   });
-  for (const s of sheets) {
-    if (s.employee.userId)
-      await notifyUsers(user.organizationId, [s.employee.userId], {
-        type: "TIMESHEET_APPROVED",
-        title: "Timesheet approved",
-        body: `${s.placement.client.name} · ${formatDate(s.periodStart)} – ${formatDate(s.periodEnd)}`,
-        link: `/my/timesheets/${s.id}`,
-      });
-    await audit(user.organizationId, user.id, "APPROVE", "Timesheet", s.id, "bulk");
-  }
+  // Each row's notification/audit is independent of the others (the one shared write,
+  // timesheet.updateMany, already happened above) — no reason to wait on them one at a time.
+  await Promise.all(
+    sheets.map(async (s) => {
+      if (s.employee.userId) {
+        await notifyUsers(user.organizationId, [s.employee.userId], {
+          type: "TIMESHEET_APPROVED",
+          title: "Timesheet approved",
+          body: `${s.placement.client.name} · ${formatDate(s.periodStart)} – ${formatDate(s.periodEnd)}`,
+          link: `/my/timesheets/${s.id}`,
+        });
+      }
+      await audit(user.organizationId, user.id, "APPROVE", "Timesheet", s.id, "bulk");
+    }),
+  );
   revalidatePath("/timesheets");
   redirect(`/timesheets?status=SUBMITTED&approved=${sheets.length}`);
 }
@@ -342,19 +347,25 @@ async function revokeOneTimesheet(oid: string, user: Awaited<ReturnType<typeof r
   if (!ts) return { ok: false, error: "Timesheet not found." };
   if (!ts.invoiceId) return { ok: false, error: "This timesheet is not on an invoice." };
 
-  const invoice = await db.invoice.findFirst({ where: { id: ts.invoiceId, organizationId: oid }, include: { lines: true } });
+  const invoice = await db.invoice.findFirst({ where: { id: ts.invoiceId, organizationId: oid } });
   if (!invoice) return { ok: false, error: "Invoice not found." };
   if (invoice.status === "PAID" || invoice.status === "SETTLED" || invoice.amountPaid > 0 || invoice.deductionsTotal > 0)
     return { ok: false, error: "This invoice already has a payment or deduction recorded. Reverse it before revoking." };
 
   const invoiceDeleted = await db.$transaction(async (tx) => {
-    const remainingLines = invoice.lines.filter((l) => l.timesheetId !== id);
     await tx.invoiceLine.deleteMany({ where: { invoiceId: invoice.id, timesheetId: id } });
+    // Re-read the remaining lines from inside the transaction rather than reusing the
+    // pre-transaction snapshot — otherwise concurrently revoking two timesheets off the
+    // same invoice can each compute the new total from stale data and corrupt it.
+    const remainingLines = await tx.invoiceLine.findMany({ where: { invoiceId: invoice.id } });
     if (remainingLines.length === 0) {
-      await tx.invoice.delete({ where: { id: invoice.id } });
+      // deleteMany rather than delete: if a concurrently-running revoke on another timesheet from
+      // this same invoice already deleted it (cascading away these same "remaining" lines), this
+      // is correctly a no-op instead of throwing on a since-vanished row.
+      await tx.invoice.deleteMany({ where: { id: invoice.id } });
     } else {
       const newTotal = remainingLines.reduce((a, l) => a + l.amount, 0);
-      await tx.invoice.update({ where: { id: invoice.id }, data: { subtotal: newTotal, total: newTotal } });
+      await tx.invoice.updateMany({ where: { id: invoice.id }, data: { subtotal: newTotal, total: newTotal } });
     }
 
     await tx.timesheet.update({
@@ -434,18 +445,22 @@ export async function bulkRevokeInvoicesAction(fd: FormData) {
     include: { timesheets: { select: { id: true } } },
   });
 
-  let revoked = 0;
   let skipped = 0;
-  for (const inv of invoices) {
+  const eligible = invoices.filter((inv) => {
     if (inv.status === "VOID" || inv.status === "PAID" || inv.status === "SETTLED" || inv.amountPaid > 0 || inv.deductionsTotal > 0) {
       skipped++;
-      continue;
+      return false;
     }
-    for (const t of inv.timesheets) {
-      const result = await revokeOneTimesheet(oid, user, t.id, "Bulk revoked by admin");
-      if (result.ok) revoked++;
-    }
-  }
+    return true;
+  });
+  // Different invoices are fully independent, and revokeOneTimesheet now re-reads an invoice's
+  // remaining lines from inside its own transaction (rather than a pre-transaction snapshot) and
+  // tolerates the invoice already having been deleted — so even multiple timesheets sharing one
+  // invoice can safely be revoked concurrently instead of one at a time.
+  const results = await Promise.all(
+    eligible.flatMap((inv) => inv.timesheets.map((t) => revokeOneTimesheet(oid, user, t.id, "Bulk revoked by admin"))),
+  );
+  const revoked = results.filter((r) => r.ok).length;
 
   revalidatePath("/timesheets");
   revalidatePath("/my/timesheets");

@@ -22,6 +22,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
       placements: { where: { status: "ACTIVE" }, select: { id: true } },
       invoices: { where: OPEN_INVOICE_WHERE, select: { total: true, amountPaid: true, dueDate: true, status: true } },
     },
+    take: 500,
   });
 
   return (

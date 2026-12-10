@@ -5,14 +5,53 @@ import { Badge, buttonClass, Card, CardHeader, EmptyState, PageHeader, StatCard,
 import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formatDate, formatDateTime, formatMoney, fullName, monthRangeFilter, todayUtc } from "@/lib/format";
-import { AGING_BUCKETS, agingBucket, balanceByCandidate, balanceOf, candidateNames, CANDIDATE_INCLUDE, daysOverdue, type BucketKey } from "@/lib/finance";
+import { AGING_BUCKETS, agingBucket, balanceByCandidate, balanceOf, candidateAmountShare, candidateNames, CANDIDATE_INCLUDE, daysOverdue, type BucketKey } from "@/lib/finance";
 import { RunRemindersButton } from "./run-button";
 
-export const metadata: Metadata = { title: "Payments & Aging" };
+export const metadata: Metadata = { title: "Accounting" };
 
 type Row = { key: string; name: string; sub?: string; href: string; buckets: Record<BucketKey, number>; total: number; oldest: number };
 
-export default async function ReceivablesPage({
+type InvoiceForShare = { lines: { amount: number; timesheetId: string | null }[]; timesheets: { id: string; employee: { id: string } }[] };
+
+/** "Received this month/year": aggregates in SQL when there's no candidate filter (fast path); when
+ *  filtering to one candidate, a shared invoice's payment would otherwise be counted in full under
+ *  every candidate on it, so this instead fetches the matching rows and sums each one's prorated
+ *  share of that candidate's line amounts on the invoice. */
+async function scopedPaymentTotal(oid: string, candidate: string, client: string, range: { gte: Date; lte: Date }) {
+  const where = { organizationId: oid, reversedAt: null as null, paidOn: range, ...(client ? { clientId: client } : {}) };
+  if (!candidate) {
+    const agg = await db.payment.aggregate({ where, _sum: { amount: true } });
+    return agg._sum.amount ?? 0;
+  }
+  const rows = await db.payment.findMany({
+    where: { ...where, invoice: { timesheets: { some: { employeeId: candidate } } } },
+    include: { invoice: { include: CANDIDATE_INCLUDE } },
+  });
+  return rows.reduce((a, p) => a + candidateAmountShare(p.invoice as InvoiceForShare, candidate, p.amount), 0);
+}
+
+/** Same proration logic as above, for the Deductions/Additional-amounts stat cards. */
+async function scopedAdjustmentTotal(
+  oid: string,
+  type: "DEDUCTION" | "ADDITIONAL",
+  candidate: string,
+  client: string,
+  dateRangeWhere: Record<string, unknown>,
+) {
+  const paymentWhere = { reversedAt: null as null, ...(client ? { clientId: client } : {}), ...dateRangeWhere };
+  if (!candidate) {
+    const agg = await db.paymentAdjustment.aggregate({ where: { organizationId: oid, type, payment: paymentWhere }, _sum: { amount: true } });
+    return agg._sum.amount ?? 0;
+  }
+  const rows = await db.paymentAdjustment.findMany({
+    where: { organizationId: oid, type, payment: { ...paymentWhere, invoice: { timesheets: { some: { employeeId: candidate } } } } },
+    include: { payment: { include: { invoice: { include: CANDIDATE_INCLUDE } } } },
+  });
+  return rows.reduce((a, adj) => a + candidateAmountShare(adj.payment.invoice as InvoiceForShare, candidate, adj.amount), 0);
+}
+
+export default async function AccountingPage({
   searchParams,
 }: {
   searchParams: Promise<{ min?: string; view?: string; client?: string; candidate?: string; from?: string; to?: string }>;
@@ -22,7 +61,7 @@ export default async function ReceivablesPage({
   const sp = await searchParams;
   const { min = "30", view = "candidate", client = "", candidate = "", from = "", to = "" } = sp;
   const byCandidate = view === "candidate";
-  const isPayments = view === "payments";
+  const isTransactions = view === "transactions";
   const minDays = Math.max(0, parseInt(min, 10) || 0);
   const today = todayUtc();
   const startOfMonth = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
@@ -37,42 +76,58 @@ export default async function ReceivablesPage({
     ...(client ? { clientId: client } : {}),
     ...(candidate ? { invoice: { timesheets: { some: { employeeId: candidate } } } } : {}),
   };
+  const dateRangeWhere = monthRangeFilter(from, to) ? { paidOn: monthRangeFilter(from, to) } : {};
 
-  const [invoices, recentPayments, monthReceived, yearReceived, clients, candidates, filteredPayments] = await Promise.all([
-    db.invoice.findMany({
-      where: { organizationId: oid, status: { in: ["SENT", "PARTIAL"] } },
-      include: { client: true, ...CANDIDATE_INCLUDE },
-      orderBy: { dueDate: "asc" },
-    }),
-    isPayments
-      ? Promise.resolve([])
-      : db.payment.findMany({
-          where: { organizationId: oid, reversedAt: null },
-          include: { client: true, invoice: { select: { invoiceNumber: true } } },
-          orderBy: { paidOn: "desc" },
-          take: 10,
-        }),
-    db.payment.aggregate({ where: { organizationId: oid, reversedAt: null, paidOn: { gte: startOfMonth, lte: endOfMonth }, ...scopeWhere }, _sum: { amount: true } }),
-    db.payment.aggregate({ where: { organizationId: oid, reversedAt: null, paidOn: { gte: startOfYear, lte: endOfYear }, ...scopeWhere }, _sum: { amount: true } }),
-    isPayments ? db.client.findMany({ where: { organizationId: oid }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : Promise.resolve([]),
-    isPayments
-      ? db.employee.findMany({ where: { organizationId: oid, timesheets: { some: { invoiceId: { not: null } } } }, orderBy: { firstName: "asc" } })
-      : Promise.resolve([]),
-    isPayments
-      ? db.payment.findMany({
-          where: {
-            organizationId: oid,
-            reversedAt: null,
-            ...scopeWhere,
-            ...(monthRangeFilter(from, to) ? { paidOn: monthRangeFilter(from, to) } : {}),
-          },
-          include: { client: true, invoice: { select: { invoiceNumber: true, timesheets: { select: { employee: { select: { firstName: true, middleName: true, lastName: true } } } } } } },
-          orderBy: { paidOn: "desc" },
-          take: 500,
-        })
-      : Promise.resolve([]),
-  ]);
-  const filteredTotal = filteredPayments.reduce((a, p) => a + p.amount, 0);
+  const [invoices, recentPayments, monthReceived, yearReceived, clients, candidates, filteredPayments, deductionsFiltered, additionalFiltered] =
+    await Promise.all([
+      db.invoice.findMany({
+        where: { organizationId: oid, status: { in: ["SENT", "PARTIAL"] } },
+        include: { client: true, ...CANDIDATE_INCLUDE },
+        orderBy: { dueDate: "asc" },
+        // The outstanding/overdue totals below need every open invoice to stay correct, so this
+        // can't be capped to a small page size the way a plain list view would be — but an
+        // unbounded query is still a real risk for a very large org, so this is a generous safety
+        // ceiling (comfortably above any realistic open-invoice count), not a pagination limit.
+        take: 2000,
+      }),
+      isTransactions
+        ? Promise.resolve([])
+        : db.payment.findMany({
+            where: { organizationId: oid, reversedAt: null },
+            include: { client: true, invoice: { select: { invoiceNumber: true } } },
+            orderBy: { paidOn: "desc" },
+            take: 10,
+          }),
+      scopedPaymentTotal(oid, candidate, client, { gte: startOfMonth, lte: endOfMonth }),
+      scopedPaymentTotal(oid, candidate, client, { gte: startOfYear, lte: endOfYear }),
+      isTransactions ? db.client.findMany({ where: { organizationId: oid }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : Promise.resolve([]),
+      isTransactions
+        ? db.employee.findMany({ where: { organizationId: oid, timesheets: { some: { invoiceId: { not: null } } } }, orderBy: { firstName: "asc" } })
+        : Promise.resolve([]),
+      isTransactions
+        ? db.payment.findMany({
+            where: { organizationId: oid, ...scopeWhere, ...dateRangeWhere },
+            include: {
+              client: true,
+              adjustments: true,
+              invoice: {
+                select: {
+                  invoiceNumber: true,
+                  lines: { select: { amount: true, timesheetId: true } },
+                  timesheets: { select: { id: true, employee: { select: { id: true, firstName: true, middleName: true, lastName: true } } } },
+                },
+              },
+            },
+            orderBy: { paidOn: "desc" },
+            take: 500,
+          })
+        : Promise.resolve([]),
+      isTransactions ? scopedAdjustmentTotal(oid, "DEDUCTION", candidate, client, dateRangeWhere) : Promise.resolve(0),
+      isTransactions ? scopedAdjustmentTotal(oid, "ADDITIONAL", candidate, client, dateRangeWhere) : Promise.resolve(0),
+    ]);
+  const filteredTotal = filteredPayments
+    .filter((p) => !p.reversedAt)
+    .reduce((a, p) => a + (candidate ? candidateAmountShare(p.invoice as InvoiceForShare, candidate, p.amount) : p.amount), 0);
   const foundCandidate = candidate ? candidates.find((e) => e.id === candidate) : undefined;
   const scopeLabel = [
     client ? clients.find((c) => c.id === client)?.name : undefined,
@@ -124,8 +179,8 @@ export default async function ReceivablesPage({
   return (
     <>
       <PageHeader
-        title="Payments & aging"
-        subtitle="Who owes you money, how long it has been pending, and recent payments."
+        title="Accounting"
+        subtitle="Accounts receivable, aging, and a complete transaction history — payments, deductions, additional amounts, reversals and corrections."
         actions={
           <>
             <a href={`/api/export/aging?by=${label}`} className={buttonClass("secondary")}><Download size={16} /> Export aging by {label}</a>
@@ -134,10 +189,12 @@ export default async function ReceivablesPage({
         }
       />
 
-      {isPayments ? (
-        <div className="mb-6 grid gap-4 sm:grid-cols-2">
-          <StatCard label="Received this month" value={formatMoney(monthReceived._sum.amount ?? 0)} tone="green" hint={scopeLabel} icon={<Wallet size={18} />} />
-          <StatCard label="Received this year" value={formatMoney(yearReceived._sum.amount ?? 0)} tone="blue" hint={scopeLabel} icon={<CircleDollarSign size={18} />} />
+      {isTransactions ? (
+        <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard label="Received this month" value={formatMoney(monthReceived)} tone="green" hint={scopeLabel} icon={<Wallet size={18} />} />
+          <StatCard label="Received this year" value={formatMoney(yearReceived)} tone="blue" hint={scopeLabel} icon={<CircleDollarSign size={18} />} />
+          <StatCard label="Deductions (filtered)" value={formatMoney(deductionsFiltered)} tone="slate" hint="Not cash received" icon={<AlertTriangle size={18} />} />
+          <StatCard label="Additional amounts (filtered)" value={formatMoney(additionalFiltered)} tone="slate" hint="Not invoice revenue" icon={<CircleDollarSign size={18} />} />
         </div>
       ) : (
         <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -151,17 +208,17 @@ export default async function ReceivablesPage({
       <Tabs
         active={view}
         tabs={[
-          { key: "candidate", label: "By candidate", href: `/receivables?view=candidate&min=${minDays}` },
-          { key: "client", label: "By client", href: `/receivables?view=client&min=${minDays}` },
-          { key: "payments", label: "Payments received", href: `/receivables?view=payments` },
+          { key: "candidate", label: "By candidate", href: `/accounting?view=candidate&min=${minDays}` },
+          { key: "client", label: "By client", href: `/accounting?view=client&min=${minDays}` },
+          { key: "transactions", label: "Transactions", href: `/accounting?view=transactions` },
         ]}
       />
 
-      {isPayments ? (
+      {isTransactions ? (
         <>
           <Card className="mb-6">
             <form className="flex flex-wrap gap-2 border-b border-slate-100 p-4">
-              <input type="hidden" name="view" value="payments" />
+              <input type="hidden" name="view" value="transactions" />
               <select name="client" defaultValue={client} className="control max-w-56">
                 <option value="">All clients</option>
                 {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -176,32 +233,53 @@ export default async function ReceivablesPage({
                 <input type="month" name="to" defaultValue={to} aria-label="To month" className="control max-w-40" />
               </div>
               <button className={buttonClass("secondary")}>Apply</button>
-              {(client || candidate || from || to) && <Link href="/receivables?view=payments" className="self-center text-sm text-slate-500 hover:underline">Clear</Link>}
+              {(client || candidate || from || to) && <Link href="/accounting?view=transactions" className="self-center text-sm text-slate-500 hover:underline">Clear</Link>}
             </form>
-            <CardHeader title="Payments received" subtitle={`${filteredPayments.length} payment(s) matching these filters`} />
+            <CardHeader
+              title="Transactions"
+              subtitle={`${filteredPayments.length} payment(s) matching these filters — reversed and corrected payments are included, struck through.`}
+              actions={
+                <a
+                  href={`/api/export/accounting-transactions?${new URLSearchParams({ client, candidate, from, to }).toString()}`}
+                  className={buttonClass("secondary", "sm")}
+                >
+                  <Download size={14} /> Export
+                </a>
+              }
+            />
             {filteredPayments.length === 0 ? (
               <EmptyState title="No payments match these filters" />
             ) : (
               <div className="table-wrap">
                 <table className="data-table">
-                  <thead><tr><th>Date</th><th>Client</th><th>Candidate(s)</th><th>Invoice</th><th>Method</th><th>Reference</th><th className="text-right">Amount</th></tr></thead>
+                  <thead><tr><th>Date</th><th>Client</th><th>Candidate(s)</th><th>Invoice</th><th>Method</th><th>Reference</th><th className="text-right">Amount</th><th>Breakdown</th></tr></thead>
                   <tbody>
                     {filteredPayments.map((p) => (
-                      <tr key={p.id}>
-                        <td>{formatDate(p.paidOn)}</td>
+                      <tr key={p.id} className={p.reversedAt ? "opacity-60" : undefined}>
+                        <td className={p.reversedAt ? "line-through" : undefined}>{formatDate(p.paidOn)}</td>
                         <td><Link href={`/clients/${p.clientId}`} className="hover:text-brand-600">{p.client.name}</Link></td>
                         <td className="max-w-52 truncate">{candidateNames(p.invoice) || "—"}</td>
                         <td><Link href={`/invoices/${p.invoiceId}`} className="hover:text-brand-600">{p.invoice.invoiceNumber}</Link></td>
                         <td>{p.method}</td>
                         <td>{p.reference ?? "—"}</td>
-                        <td className="text-right font-medium tabular-nums text-emerald-700">{formatMoney(p.amount)}</td>
+                        <td className={cn("text-right font-medium tabular-nums", p.reversedAt ? "line-through text-slate-500" : "text-emerald-700")}>{formatMoney(p.amount)}</td>
+                        <td className="max-w-80 whitespace-normal text-xs">
+                          {p.adjustments.map((a) => (
+                            <div key={a.id} className={a.type === "DEDUCTION" ? "text-slate-500" : "text-sky-600"}>
+                              {a.type === "DEDUCTION" ? "Deduction" : "Additional"} {formatMoney(a.amount)} — {a.reason}
+                            </div>
+                          ))}
+                          {p.reversedAt && <div className="font-medium text-red-600">Reversed: {p.reversalReason}</div>}
+                          {p.correctsPaymentId && <div className="text-emerald-600">Corrects an earlier payment above</div>}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                   <tfoot>
                     <tr className="bg-slate-50 font-semibold">
-                      <td className="px-4 py-3" colSpan={6}>Total for selected filters</td>
+                      <td className="px-4 py-3" colSpan={6}>Net cash received for selected filters</td>
                       <td className="px-4 py-3 text-right tabular-nums">{formatMoney(filteredTotal)}</td>
+                      <td />
                     </tr>
                   </tfoot>
                 </table>

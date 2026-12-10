@@ -13,10 +13,26 @@ const ALLOWED: Record<string, string> = {
   "image/jpeg": ".jpg",
 };
 
-export function validateUpload(file: File): string | null {
+// Magic-byte signatures for each allowed type — the client-supplied MIME string alone is just a
+// claim, so the actual leading bytes are checked too before trusting what a file is.
+const MAGIC_BYTES: Record<string, number[]> = {
+  "application/pdf": [0x25, 0x50, 0x44, 0x46, 0x2d], // %PDF-
+  "image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  "image/jpeg": [0xff, 0xd8, 0xff],
+};
+
+async function matchesMagicBytes(file: File, mimeType: string): Promise<boolean> {
+  const sig = MAGIC_BYTES[mimeType];
+  if (!sig) return false;
+  const head = new Uint8Array(await file.slice(0, sig.length).arrayBuffer());
+  return sig.every((b, i) => head[i] === b);
+}
+
+export async function validateUpload(file: File): Promise<string | null> {
   if (!file || file.size === 0) return "Choose a file to upload.";
   if (file.size > MAX_UPLOAD_BYTES) return "File is larger than 10 MB.";
   if (!ALLOWED[file.type]) return "Allowed file types: PDF, PNG, JPG.";
+  if (!(await matchesMagicBytes(file, file.type))) return "This file's contents don't match a PDF, PNG, or JPG — it may be mislabeled or corrupted.";
   return null;
 }
 

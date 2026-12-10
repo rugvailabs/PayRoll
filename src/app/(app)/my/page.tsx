@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Briefcase, ClipboardCheck, FilePen } from "lucide-react";
+import { Bell, Briefcase, ClipboardCheck, FilePen } from "lucide-react";
 import { Alert, Badge, Card, CardHeader, EmptyState, LinkButton, PageHeader, StatCard } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -113,7 +113,7 @@ export default async function EmployeeDashboard() {
         <Card>
           <CardHeader title="Notifications" actions={<Link href="/notifications" className="text-sm text-brand-600 hover:underline">All</Link>} />
           {notifications.length === 0 ? (
-            <p className="p-5 text-sm text-slate-500">No notifications yet.</p>
+            <EmptyState title="No notifications yet" icon={<Bell size={22} />} />
           ) : (
             <ul className="divide-y divide-slate-100">
               {notifications.map((n) => (

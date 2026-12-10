@@ -15,13 +15,16 @@ export async function GET(req: Request) {
     select: { id: true, invoiceNumber: true },
   });
   if (!invoices.length) return new Response("Not found", { status: 404 });
+  // Each invoice's bundle (PDF render + timesheet PDFs + attachments) is independent of the
+  // others, so build them concurrently instead of one at a time.
+  const bundles = await Promise.all(invoices.map((inv) => invoiceBundle(user.organizationId, inv.id)));
   const zip = new JSZip();
-  for (const inv of invoices) {
-    const bundle = await invoiceBundle(user.organizationId, inv.id);
-    if (!bundle) continue;
+  invoices.forEach((inv, i) => {
+    const bundle = bundles[i];
+    if (!bundle) return;
     const folder = zip.folder(inv.invoiceNumber)!;
     for (const f of bundle.files) folder.file(f.filename, f.content);
-  }
+  });
   const data = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
   return new Response(new Uint8Array(data), {
     headers: {

@@ -73,6 +73,27 @@ export function candidateNames(inv: { timesheets: { employee: { firstName: strin
   return names.join(", ");
 }
 
+/**
+ * This candidate's share of `amount`, in proportion to their line amounts on the invoice — e.g.
+ * a payment or deduction recorded against an invoice that bills multiple candidates. Returns 0 if
+ * the invoice has no lines or none belong to this candidate. Used wherever a report is filtered to
+ * one candidate, so a shared invoice's payment isn't counted in full under every candidate on it.
+ */
+export function candidateAmountShare(
+  inv: { lines: { amount: number; timesheetId: string | null }[]; timesheets: { id: string; employee: { id: string } }[] },
+  employeeId: string,
+  amount: number,
+): number {
+  const tsToEmpId = new Map(inv.timesheets.map((t) => [t.id, t.employee.id]));
+  let candidateLines = 0;
+  let allLines = 0;
+  for (const l of inv.lines) {
+    allLines += l.amount;
+    if (l.timesheetId && tsToEmpId.get(l.timesheetId) === employeeId) candidateLines += l.amount;
+  }
+  return allLines ? Math.round((amount * candidateLines) / allLines) : 0;
+}
+
 export const CANDIDATE_INCLUDE = {
   lines: { select: { amount: true, timesheetId: true } },
   timesheets: { select: { id: true, employee: { select: { id: true, firstName: true, middleName: true, lastName: true } } } },

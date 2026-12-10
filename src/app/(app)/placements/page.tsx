@@ -14,6 +14,7 @@ export default async function PlacementsPage({ searchParams }: { searchParams: P
     where: { organizationId: user.organizationId, ...(status !== "ALL" ? { status } : {}) },
     include: { employee: true, client: true },
     orderBy: { startDate: "desc" },
+    take: 500,
   });
   return (
     <>

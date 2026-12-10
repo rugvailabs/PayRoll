@@ -15,7 +15,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   // Staff with invoice access, or a client user downloading their own company's sent invoice.
   if (!can(user.role as Role, "invoices.manage")) {
     const own = user.role === "CLIENT" && user.clientId
-      ? await db.invoice.findFirst({ where: { id, organizationId: session.oid, clientId: user.clientId, status: { in: ["SENT", "PARTIAL", "PAID"] } } })
+      ? await db.invoice.findFirst({ where: { id, organizationId: session.oid, clientId: user.clientId, status: { in: ["SENT", "PARTIAL", "PAID", "SETTLED"] } } })
       : null;
     if (!own) return new NextResponse("Forbidden", { status: 403 });
   }

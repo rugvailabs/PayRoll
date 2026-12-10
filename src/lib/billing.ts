@@ -131,7 +131,7 @@ type StripeSub = {
   items?: { data: { id: string; quantity: number; current_period_end?: number }[] };
 };
 
-async function applyStripeSubscription(sub: StripeSub, orgId?: string) {
+async function applyStripeSubscription(sub: StripeSub, orgId?: string, eventAt: Date = new Date()) {
   const organizationId = orgId ?? sub.metadata?.organizationId;
   const org = organizationId
     ? await db.organization.findUnique({ where: { id: organizationId } })
@@ -145,6 +145,7 @@ async function applyStripeSubscription(sub: StripeSub, orgId?: string) {
     currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
     quantity: sub.items?.data?.[0]?.quantity,
     extra: { stripeSubscriptionId: sub.id, stripeCustomerId: sub.customer },
+    eventAt,
   });
 }
 
@@ -170,12 +171,13 @@ export function verifyStripeSignature(payload: string, header: string | null, se
   return sigs.some((s) => s.length === expected.length && crypto.timingSafeEqual(Buffer.from(s), Buffer.from(expected)));
 }
 
-export async function handleStripeEvent(event: { type: string; data: { object: Record<string, unknown> } }) {
+export async function handleStripeEvent(event: { type: string; created?: number; data: { object: Record<string, unknown> } }) {
   const obj = event.data.object;
   const metadata = obj.metadata as Record<string, string> | undefined;
+  const eventAt = event.created ? new Date(event.created * 1000) : new Date();
   if (event.type === "checkout.session.completed" && metadata?.kind === "invoice_payment") {
     await handleStripeInvoiceCheckout(obj as { id: string; amount_total?: number | null; payment_intent?: string | null; metadata?: Record<string, string> | null });
-  } else if (event.type.startsWith("customer.subscription.")) await applyStripeSubscription(obj as unknown as StripeSub);
+  } else if (event.type.startsWith("customer.subscription.")) await applyStripeSubscription(obj as unknown as StripeSub, undefined, eventAt);
   else if (event.type === "checkout.session.completed" && obj.subscription && obj.client_reference_id) {
     await stripeSync(String(obj.client_reference_id), String(obj.subscription));
   } else if ((event.type === "invoice.payment_failed" || event.type === "invoice.paid") && obj.subscription) {
@@ -226,7 +228,7 @@ const RAZORPAY_STATUS: Record<string, string> = {
 
 type RazorpaySub = { id: string; status: string; start_at?: number | null; current_end?: number | null; quantity?: number; notes?: { organizationId?: string } };
 
-async function applyRazorpaySubscription(sub: RazorpaySub) {
+async function applyRazorpaySubscription(sub: RazorpaySub, eventAt: Date = new Date()) {
   const org =
     (sub.notes?.organizationId && (await db.organization.findUnique({ where: { id: sub.notes.organizationId } }))) ||
     (await db.organization.findFirst({ where: { razorpaySubscriptionId: sub.id } }));
@@ -239,6 +241,7 @@ async function applyRazorpaySubscription(sub: RazorpaySub) {
     currentPeriodEnd: sub.current_end ? new Date(sub.current_end * 1000) : null,
     quantity: sub.quantity,
     extra: { razorpaySubscriptionId: sub.id },
+    eventAt,
   });
 }
 
@@ -256,9 +259,10 @@ export function verifyRazorpaySignature(payload: string, signature: string | nul
   return signature.length === expected.length && crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
 }
 
-export async function handleRazorpayEvent(event: { event: string; payload?: { subscription?: { entity?: RazorpaySub } } }) {
+export async function handleRazorpayEvent(event: { event: string; created_at?: number; payload?: { subscription?: { entity?: RazorpaySub } } }) {
   const sub = event.payload?.subscription?.entity;
-  if (event.event.startsWith("subscription.") && sub) await applyRazorpaySubscription(sub);
+  const eventAt = event.created_at ? new Date(event.created_at * 1000) : new Date();
+  if (event.event.startsWith("subscription.") && sub) await applyRazorpaySubscription(sub, eventAt);
 }
 
 /* ------------------------------------------------------------------ */
@@ -267,10 +271,19 @@ export async function handleRazorpayEvent(event: { event: string; payload?: { su
 
 async function applyStatus(
   organizationId: string,
-  u: { provider: Provider | "DEV"; status: string; trialEndsAt: Date | null; currentPeriodEnd: Date | null; quantity?: number; extra?: Record<string, string> },
+  u: {
+    provider: Provider | "DEV"; status: string; trialEndsAt: Date | null; currentPeriodEnd: Date | null;
+    quantity?: number; extra?: Record<string, string>; eventAt?: Date;
+  },
 ) {
   const org = await db.organization.findUniqueOrThrow({ where: { id: organizationId } });
   if (org.subscriptionStatus === "COMPLIMENTARY") return;
+  const eventAt = u.eventAt ?? new Date();
+  // Webhook delivery order isn't guaranteed (Stripe's own docs call this out explicitly) — an
+  // event generated before the last one we applied is stale and must not overwrite newer state,
+  // even if it arrives later. billingUpdatedAt tracks the event's own timestamp, not wall-clock
+  // arrival time, specifically so this comparison is meaningful.
+  if (org.billingUpdatedAt && eventAt < org.billingUpdatedAt) return;
   const failing = u.status === "PAST_DUE" || u.status === "UNPAID";
   await db.organization.update({
     where: { id: organizationId },
@@ -281,7 +294,7 @@ async function applyStatus(
       currentPeriodEnd: u.currentPeriodEnd,
       pastDueSince: failing ? org.pastDueSince ?? new Date() : null,
       ...(u.quantity ? { billedQuantity: u.quantity } : {}),
-      billingUpdatedAt: new Date(),
+      billingUpdatedAt: eventAt,
       ...(u.extra ?? {}),
     },
   });

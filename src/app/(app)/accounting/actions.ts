@@ -9,6 +9,6 @@ export async function runRemindersNowAction(): Promise<{ ok?: string }> {
   const user = await requirePermission("payments.manage");
   const r = await runPaymentReminders(user.organizationId);
   await audit(user.organizationId, user.id, "RUN_REMINDERS", "Organization", user.organizationId, String(r.sent));
-  revalidatePath("/receivables");
+  revalidatePath("/accounting");
   return { ok: r.sent ? `${r.sent} reminder(s) sent.` : "No reminders were due right now." };
 }
