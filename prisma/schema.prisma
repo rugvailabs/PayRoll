@@ -1,14 +1,15 @@
 // Multi-tenant payroll, timesheet and billing system.
 // Every business record carries organizationId; all queries are scoped by it.
 // Money is stored in integer cents, hours in integer minutes.
-// Local dev uses SQLite. For production change provider to "postgresql".
+// Postgres (Neon) in every environment — local dev points at a separate branch/database
+// from production via DATABASE_URL, same schema throughout.
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 

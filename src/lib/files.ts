@@ -1,10 +1,21 @@
 import "server-only";
 import crypto from "crypto";
-import path from "path";
-import { mkdir, readFile, unlink, writeFile } from "fs/promises";
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 
-// Local disk storage. Swap for S3/Azure Blob in production by replacing these functions.
-const ROOT = path.join(process.cwd(), "uploads");
+// Cloudflare R2 (S3-compatible) object storage. Local disk doesn't survive a redeploy or a second
+// instance on serverless/free-tier hosts, so every environment — including local dev — stores
+// uploads here rather than on disk.
+const BUCKET = process.env.R2_BUCKET_NAME;
+
+const s3 = new S3Client({
+  region: "auto",
+  endpoint: process.env.R2_ACCOUNT_ID ? `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : undefined,
+  forcePathStyle: true,
+  credentials: {
+    accessKeyId: process.env.R2_ACCESS_KEY_ID ?? "",
+    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY ?? "",
+  },
+});
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const ALLOWED: Record<string, string> = {
@@ -36,21 +47,34 @@ export async function validateUpload(file: File): Promise<string | null> {
   return null;
 }
 
+function objectKey(organizationId: string, storedName: string) {
+  if (!/^[a-f0-9]{32}\.[a-z]{3,4}$/.test(storedName) || !/^[a-z0-9]+$/i.test(organizationId)) throw new Error("Invalid file");
+  return `${organizationId}/${storedName}`;
+}
+
 export async function saveUpload(organizationId: string, file: File) {
-  const dir = path.join(ROOT, organizationId);
-  await mkdir(dir, { recursive: true });
+  if (!BUCKET) throw new Error("File storage is not configured (R2_BUCKET_NAME/R2_ACCOUNT_ID/R2_ACCESS_KEY_ID/R2_SECRET_ACCESS_KEY).");
   const storedName = crypto.randomBytes(16).toString("hex") + ALLOWED[file.type];
-  await writeFile(path.join(dir, storedName), Buffer.from(await file.arrayBuffer()));
+  await s3.send(new PutObjectCommand({
+    Bucket: BUCKET,
+    Key: objectKey(organizationId, storedName),
+    Body: Buffer.from(await file.arrayBuffer()),
+    ContentType: file.type,
+  }));
   return storedName;
 }
 
-function safePath(organizationId: string, storedName: string) {
-  if (!/^[a-f0-9]{32}\.[a-z]{3,4}$/.test(storedName) || !/^[a-z0-9]+$/i.test(organizationId)) throw new Error("Invalid file");
-  return path.join(ROOT, organizationId, storedName);
+export async function readUpload(organizationId: string, storedName: string) {
+  if (!BUCKET) throw new Error("File storage is not configured (R2_BUCKET_NAME/R2_ACCOUNT_ID/R2_ACCESS_KEY_ID/R2_SECRET_ACCESS_KEY).");
+  const res = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: objectKey(organizationId, storedName) }));
+  const bytes = await res.Body!.transformToByteArray();
+  return Buffer.from(bytes);
 }
 
-export const readUpload = (organizationId: string, storedName: string) => readFile(safePath(organizationId, storedName));
-export const deleteUpload = (organizationId: string, storedName: string) => unlink(safePath(organizationId, storedName)).catch(() => {});
+export const deleteUpload = (organizationId: string, storedName: string) =>
+  BUCKET
+    ? s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: objectKey(organizationId, storedName) })).then(() => {}).catch(() => {})
+    : Promise.resolve();
 
 /** Reads an org's logo (if one is set) as raw bytes plus its content type, for embedding in PDFs/emails. */
 export async function readOrgLogo(org: { id: string; logoFileName: string | null }) {

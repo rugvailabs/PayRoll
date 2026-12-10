@@ -44,3 +44,13 @@ next-env.d.ts
 /prisma/*.db
 /prisma/*.db-journal
 /uploads
+
+# local dev server scratch files
+dev-server*.log
+dev-server.pid
+prod-server*.log
+prod-server.pid
+build.log
+lint-out.txt
+typecheck-out.txt
+audit-out.json
