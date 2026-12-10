@@ -47,13 +47,13 @@ export default async function ReceivablesPage({
     isPayments
       ? Promise.resolve([])
       : db.payment.findMany({
-          where: { organizationId: oid },
+          where: { organizationId: oid, reversedAt: null },
           include: { client: true, invoice: { select: { invoiceNumber: true } } },
           orderBy: { paidOn: "desc" },
           take: 10,
         }),
-    db.payment.aggregate({ where: { organizationId: oid, paidOn: { gte: startOfMonth, lte: endOfMonth }, ...scopeWhere }, _sum: { amount: true } }),
-    db.payment.aggregate({ where: { organizationId: oid, paidOn: { gte: startOfYear, lte: endOfYear }, ...scopeWhere }, _sum: { amount: true } }),
+    db.payment.aggregate({ where: { organizationId: oid, reversedAt: null, paidOn: { gte: startOfMonth, lte: endOfMonth }, ...scopeWhere }, _sum: { amount: true } }),
+    db.payment.aggregate({ where: { organizationId: oid, reversedAt: null, paidOn: { gte: startOfYear, lte: endOfYear }, ...scopeWhere }, _sum: { amount: true } }),
     isPayments ? db.client.findMany({ where: { organizationId: oid }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : Promise.resolve([]),
     isPayments
       ? db.employee.findMany({ where: { organizationId: oid, timesheets: { some: { invoiceId: { not: null } } } }, orderBy: { firstName: "asc" } })
@@ -62,6 +62,7 @@ export default async function ReceivablesPage({
       ? db.payment.findMany({
           where: {
             organizationId: oid,
+            reversedAt: null,
             ...scopeWhere,
             ...(monthRangeFilter(from, to) ? { paidOn: monthRangeFilter(from, to) } : {}),
           },

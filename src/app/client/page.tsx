@@ -27,10 +27,10 @@ export default async function ClientDashboard() {
       orderBy: { submittedAt: "asc" },
     }),
     db.invoice.findMany({
-      where: { organizationId: oid, clientId: cid, status: { in: ["SENT", "PARTIAL", "PAID"] } },
+      where: { organizationId: oid, clientId: cid, status: { in: ["SENT", "PARTIAL", "PAID", "SETTLED"] } },
       orderBy: { issueDate: "desc" },
     }),
-    db.payment.findMany({ where: { organizationId: oid, clientId: cid }, orderBy: { paidOn: "desc" }, take: 5, include: { invoice: { select: { invoiceNumber: true } } } }),
+    db.payment.findMany({ where: { organizationId: oid, clientId: cid, reversedAt: null }, orderBy: { paidOn: "desc" }, take: 5, include: { invoice: { select: { invoiceNumber: true } } } }),
   ]);
   const open = invoices.filter((i) => i.status === "SENT" || i.status === "PARTIAL");
   const outstanding = open.reduce((a, i) => a + balanceOf(i), 0);

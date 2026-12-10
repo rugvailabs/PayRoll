@@ -16,7 +16,7 @@ export default async function ClientInvoicesPage({ searchParams }: { searchParam
     where: {
       organizationId: user.organizationId,
       clientId: user.client.id,
-      status: status === "PAID" ? "PAID" : status === "ALL" ? { in: ["SENT", "PARTIAL", "PAID"] } : { in: ["SENT", "PARTIAL"] },
+      status: status === "PAID" ? { in: ["PAID", "SETTLED"] } : status === "ALL" ? { in: ["SENT", "PARTIAL", "PAID", "SETTLED"] } : { in: ["SENT", "PARTIAL"] },
     },
     include: { timesheets: { select: { employee: { select: { firstName: true, middleName: true, lastName: true } } } } },
     orderBy: { issueDate: "desc" },

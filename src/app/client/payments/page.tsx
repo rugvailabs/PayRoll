@@ -14,7 +14,7 @@ export default async function ClientPaymentsPage() {
   const where = { organizationId: user.organizationId, clientId: user.client.id };
   const [open, payments] = await Promise.all([
     db.invoice.findMany({ where: { ...where, status: { in: ["SENT", "PARTIAL"] } }, orderBy: { dueDate: "asc" } }),
-    db.payment.findMany({ where, include: { invoice: { select: { invoiceNumber: true, id: true } } }, orderBy: { paidOn: "desc" } }),
+    db.payment.findMany({ where: { ...where, reversedAt: null }, include: { invoice: { select: { invoiceNumber: true, id: true } } }, orderBy: { paidOn: "desc" } }),
   ]);
   const buckets: Record<BucketKey, number> = { current: 0, "1-30": 0, "31-60": 0, "61-90": 0, "90+": 0 };
   for (const i of open) buckets[agingBucket(i, today)] += balanceOf(i);

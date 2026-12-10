@@ -78,9 +78,10 @@ export async function loadInvoiceForPdf(organizationId: string, id: string) {
     lines: inv.lines,
     total: inv.total,
     amountPaid: inv.amountPaid,
+    deductionsTotal: inv.deductionsTotal,
     notes: inv.notes,
     termsDays: inv.client.paymentTermsDays,
-    payUrl: inv.status !== "VOID" && inv.status !== "PAID" ? await invoicePayUrl(inv) : null,
+    payUrl: inv.status !== "VOID" && inv.status !== "PAID" && inv.status !== "SETTLED" ? await invoicePayUrl(inv) : null,
   });
   return { inv, bytes };
 }

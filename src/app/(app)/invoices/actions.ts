@@ -9,6 +9,7 @@ import { addDays, formatDate, formatMoney, parseDate, parseMoney, str } from "@/
 import { emailInvoice, linesFromTimesheets } from "@/lib/invoicing";
 import { recordPayment } from "@/lib/payments";
 import { balanceOf } from "@/lib/finance";
+import { issueVerificationCode, verifyCode } from "@/lib/otp";
 
 export type InvState = { error?: string; ok?: string; fieldErrors?: Record<string, string> } | undefined;
 
@@ -113,7 +114,7 @@ export async function invoiceOpAction(_: InvState, fd: FormData): Promise<InvSta
       revalidatePath(`/invoices/${id}`);
       return { ok: inv.onHold ? "Reminders resumed." : "Invoice on hold. Automatic reminders are paused." };
     case "void":
-      if (inv.amountPaid > 0) return { error: "This invoice has payments. Remove them before voiding." };
+      if (inv.amountPaid > 0 || inv.deductionsTotal > 0) return { error: "This invoice has payments or deductions. Reverse them before voiding." };
       await db.$transaction([
         db.timesheet.updateMany({ where: { invoiceId: id }, data: { invoiceId: null } }),
         db.invoice.update({ where: { id }, data: { status: "VOID" } }),
@@ -133,6 +134,26 @@ export async function invoiceOpAction(_: InvState, fd: FormData): Promise<InvSta
   return { error: "Unknown action." };
 }
 
+type Adjustment = { type: "DEDUCTION" | "ADDITIONAL"; amount: number; reason: string };
+
+/** Parses the parallel deductionAmount[]/deductionReason[] and additionalAmount[]/additionalReason[]
+ *  fields produced by the dynamic row UI into a validated adjustment list, skipping blank rows. */
+function parseAdjustments(fd: FormData, prefix: "deduction" | "additional", type: Adjustment["type"]): Adjustment[] | { error: string } {
+  const amounts = fd.getAll(`${prefix}Amount`).map(String);
+  const reasons = fd.getAll(`${prefix}Reason`).map(String);
+  const rows: Adjustment[] = [];
+  for (let i = 0; i < Math.max(amounts.length, reasons.length); i++) {
+    const amountStr = amounts[i] ?? "";
+    const reason = (reasons[i] ?? "").trim();
+    if (!amountStr.trim() && !reason) continue; // fully blank row, ignore
+    const amount = parseMoney(amountStr);
+    if (isNaN(amount) || amount <= 0) return { error: `Enter a valid ${prefix} amount.` };
+    if (!reason) return { error: `Enter a reason for the ${prefix} amount.` };
+    rows.push({ type, amount, reason });
+  }
+  return rows;
+}
+
 export async function recordPaymentAction(_: InvState, fd: FormData): Promise<InvState> {
   const user = await requirePermission("payments.manage");
   const oid = user.organizationId;
@@ -140,40 +161,148 @@ export async function recordPaymentAction(_: InvState, fd: FormData): Promise<In
   const inv = await db.invoice.findFirst({ where: { id, organizationId: oid } });
   if (!inv) return { error: "Invoice not found." };
   if (inv.status === "DRAFT") return { error: "Send the invoice before recording a payment." };
-  if (inv.status === "VOID" || inv.status === "PAID") return { error: "This invoice is not open." };
+  if (inv.status === "VOID" || inv.status === "PAID" || inv.status === "SETTLED") return { error: "This invoice is not open." };
 
   const amount = parseMoney(fd.get("amount"));
   const paidOn = parseDate(fd.get("paidOn"));
   const fe: Record<string, string> = {};
   if (isNaN(amount) || amount <= 0) fe.amount = "Enter the amount received";
-  else if (amount > balanceOf(inv)) fe.amount = `Cannot exceed the balance of ${formatMoney(balanceOf(inv))}`;
   if (!paidOn) fe.paidOn = "Payment date is required";
   const method = str(fd.get("method")) ?? "ACH";
   if (!["ACH", "WIRE", "CHECK", "CARD", "OTHER"].includes(method)) fe.method = "Invalid method";
   if (Object.keys(fe).length) return { fieldErrors: fe };
 
+  const deductions = parseAdjustments(fd, "deduction", "DEDUCTION");
+  if ("error" in deductions) return { error: deductions.error };
+  const additions = parseAdjustments(fd, "additional", "ADDITIONAL");
+  if ("error" in additions) return { error: additions.error };
+  const deductionsSum = deductions.reduce((a, d) => a + d.amount, 0);
+  const additionsSum = additions.reduce((a, d) => a + d.amount, 0);
+
+  const remaining = balanceOf(inv);
+  const gap = remaining - amount; // positive = short, negative = overpaid
+  if (gap > 0) {
+    if (additionsSum > 0) return { error: "There's no excess to explain — this payment is short, not over. Remove the additional amount(s) or use a deduction instead." };
+    if (deductionsSum > gap) return { error: `Deductions (${formatMoney(deductionsSum)}) cannot exceed the shortfall of ${formatMoney(gap)}.` };
+  } else if (gap < 0) {
+    const excess = -gap;
+    if (deductionsSum > 0) return { error: "There's no shortfall to deduct — this payment exceeds the balance. Remove the deduction(s) or use an additional amount instead." };
+    if (additionsSum !== excess) return { error: `The amount received is ${formatMoney(excess)} above the balance — categorize all of it as additional amount(s) (currently ${formatMoney(additionsSum)} explained).` };
+  } else {
+    if (deductionsSum > 0 || additionsSum > 0) return { error: "This payment exactly matches the balance — no deduction or additional amount is needed." };
+  }
+
   await recordPayment(oid, id, {
     amount, paidOn: paidOn!, method, reference: str(fd.get("reference")), notes: str(fd.get("notes")),
     recordedById: user.id, sendReceipt: fd.get("sendReceipt") === "on",
+    adjustments: [...deductions, ...additions],
   });
   revalidatePath(`/invoices/${id}`);
   revalidatePath("/receivables");
   return { ok: `Payment of ${formatMoney(amount)} recorded.` };
 }
 
-export async function deletePaymentAction(_: InvState, fd: FormData): Promise<InvState> {
+/** Sends an email OTP to the acting admin before they can reverse or correct a payment. */
+export async function requestPaymentCodeAction(_: InvState, fd: FormData): Promise<InvState> {
+  const user = await requirePermission("payments.manage");
+  const purpose = String(fd.get("purpose"));
+  if (purpose !== "REVERSE_PAYMENT" && purpose !== "CORRECT_PAYMENT") return { error: "Unknown action." };
+  const paymentId = String(fd.get("paymentId"));
+  const p = await db.payment.findFirst({ where: { id: paymentId, organizationId: user.organizationId } });
+  if (!p) return { error: "Payment not found." };
+  if (p.reversedAt) return { error: "This payment was already reversed." };
+  await issueVerificationCode({
+    organizationId: user.organizationId, orgName: user.organization.name,
+    userId: user.id, userEmail: user.email, userName: user.name,
+    purpose, relatedId: paymentId,
+  });
+  return { ok: "Code sent to your email." };
+}
+
+/** Soft-reverses a payment (and any deduction it carried) after a mandatory reason + verified OTP. */
+async function reverseOnePayment(oid: string, userId: string, paymentId: string, reason: string, auditAction: string) {
+  const p = await db.payment.findFirst({ where: { id: paymentId, organizationId: oid }, include: { invoice: true, adjustments: true } });
+  if (!p) return { error: "Payment not found." };
+  if (p.reversedAt) return { error: "This payment was already reversed." };
+
+  const deductionReversed = p.adjustments.filter((a) => a.type === "DEDUCTION").reduce((a, x) => a + x.amount, 0);
+  const newPaid = Math.max(0, p.invoice.amountPaid - p.amount);
+  const newDeductions = Math.max(0, p.invoice.deductionsTotal - deductionReversed);
+  const settled = newPaid + newDeductions >= p.invoice.total && p.invoice.total > 0;
+  const status = newPaid === 0 && newDeductions === 0 ? "SENT" : !settled ? "PARTIAL" : newDeductions > 0 ? "SETTLED" : "PAID";
+
+  await db.$transaction([
+    db.payment.update({ where: { id: p.id }, data: { reversedAt: new Date(), reversedById: userId, reversalReason: reason } }),
+    db.invoice.update({ where: { id: p.invoiceId }, data: { amountPaid: newPaid, deductionsTotal: newDeductions, status } }),
+  ]);
+  await audit(oid, userId, auditAction, "Invoice", p.invoiceId, `${formatMoney(p.amount)} · ${reason}`);
+  return { ok: true as const, invoiceId: p.invoiceId };
+}
+
+export async function reversePaymentAction(_: InvState, fd: FormData): Promise<InvState> {
   const user = await requirePermission("payments.manage");
   const oid = user.organizationId;
-  const p = await db.payment.findFirst({ where: { id: String(fd.get("paymentId")), organizationId: oid }, include: { invoice: true } });
-  if (!p) return { error: "Payment not found." };
-  const newPaid = Math.max(0, p.invoice.amountPaid - p.amount);
-  await db.$transaction([
-    db.payment.delete({ where: { id: p.id } }),
-    db.invoice.update({ where: { id: p.invoiceId }, data: { amountPaid: newPaid, status: newPaid === 0 ? "SENT" : "PARTIAL" } }),
-  ]);
-  await audit(oid, user.id, "DELETE_PAYMENT", "Invoice", p.invoiceId, formatMoney(p.amount));
-  revalidatePath(`/invoices/${p.invoiceId}`);
-  return { ok: "Payment removed." };
+  const paymentId = String(fd.get("paymentId"));
+  const reason = str(fd.get("reason"));
+  if (!reason) return { error: "Enter a reason for the reversal." };
+  const code = str(fd.get("code"));
+  if (!code) return { error: "Enter the verification code sent to your email." };
+  const check = await verifyCode({ userId: user.id, purpose: "REVERSE_PAYMENT", relatedId: paymentId, code });
+  if (!check.ok) return { error: check.error };
+
+  const result = await reverseOnePayment(oid, user.id, paymentId, reason, "REVERSE_PAYMENT");
+  if ("error" in result) return { error: result.error };
+  revalidatePath(`/invoices/${result.invoiceId}`);
+  revalidatePath("/receivables");
+  return { ok: "Payment reversed." };
+}
+
+/** "Update a payment": reverses the original (OTP + reason) and records a brand-new linked payment
+ *  with the corrected figures — never an in-place edit, so the full history stays intact. */
+export async function correctPaymentAction(_: InvState, fd: FormData): Promise<InvState> {
+  const user = await requirePermission("payments.manage");
+  const oid = user.organizationId;
+  const paymentId = String(fd.get("paymentId"));
+  const reason = str(fd.get("reason"));
+  if (!reason) return { error: "Enter a reason for the correction." };
+  const code = str(fd.get("code"));
+  if (!code) return { error: "Enter the verification code sent to your email." };
+  const check = await verifyCode({ userId: user.id, purpose: "CORRECT_PAYMENT", relatedId: paymentId, code });
+  if (!check.ok) return { error: check.error };
+
+  const original = await db.payment.findFirst({ where: { id: paymentId, organizationId: oid } });
+  if (!original) return { error: "Payment not found." };
+
+  const amount = parseMoney(fd.get("amount"));
+  const paidOn = parseDate(fd.get("paidOn"));
+  if (isNaN(amount) || amount <= 0) return { error: "Enter the corrected amount received." };
+  if (!paidOn) return { error: "Payment date is required." };
+  const method = str(fd.get("method")) ?? "ACH";
+
+  const reversed = await reverseOnePayment(oid, user.id, paymentId, reason, "CORRECT_PAYMENT");
+  if ("error" in reversed) return { error: reversed.error };
+
+  const inv = await db.invoice.findFirst({ where: { id: original.invoiceId, organizationId: oid } });
+  if (!inv) return { error: "Invoice not found." };
+
+  const deductions = parseAdjustments(fd, "deduction", "DEDUCTION");
+  if ("error" in deductions) return { error: deductions.error };
+  const additions = parseAdjustments(fd, "additional", "ADDITIONAL");
+  if ("error" in additions) return { error: additions.error };
+  const deductionsSum = deductions.reduce((a, d) => a + d.amount, 0);
+  const additionsSum = additions.reduce((a, d) => a + d.amount, 0);
+  const remaining = balanceOf(inv);
+  const gap = remaining - amount;
+  if (gap > 0 && deductionsSum > gap) return { error: `Deductions cannot exceed the shortfall of ${formatMoney(gap)}.` };
+  if (gap < 0 && additionsSum !== -gap) return { error: `Categorize the full ${formatMoney(-gap)} excess as additional amount(s).` };
+
+  await recordPayment(oid, original.invoiceId, {
+    amount, paidOn: paidOn!, method, reference: str(fd.get("reference")), notes: str(fd.get("notes")),
+    recordedById: user.id, correctsPaymentId: original.id, adjustments: [...deductions, ...additions],
+  });
+  revalidatePath(`/invoices/${original.invoiceId}`);
+  revalidatePath("/receivables");
+  return { ok: "Payment corrected." };
 }
 
 /** Send selected DRAFT invoices to their clients (invoice PDF + timesheet PDFs + approved sheets attached). */

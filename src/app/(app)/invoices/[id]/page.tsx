@@ -6,7 +6,7 @@ import { can, requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { centsToInput, dateToInput, formatDate, formatDateTime, formatMinutes, formatMoney, fullName, todayUtc } from "@/lib/format";
 import { balanceOf, daysOverdue, displayStatus } from "@/lib/finance";
-import { DeletePayment, InvoiceActions, PaymentForm, RevokeTimesheet } from "./panels";
+import { InvoiceActions, PaymentForm, PaymentRowActions, RevokeTimesheet } from "./panels";
 
 export const metadata: Metadata = { title: "Invoice" };
 
@@ -19,7 +19,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
     include: {
       client: true,
       lines: true,
-      payments: { orderBy: { paidOn: "desc" } },
+      payments: { orderBy: { paidOn: "desc" }, include: { adjustments: true } },
       timesheets: { include: { employee: true, attachments: true }, orderBy: { periodStart: "asc" } },
     },
   });
@@ -29,10 +29,16 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
     orderBy: { createdAt: "desc" },
     take: 20,
   });
+  const history = await db.auditLog.findMany({
+    where: { organizationId: user.organizationId, entity: "Invoice", entityId: id },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+  });
   const st = displayStatus(inv);
   const balance = inv.status === "VOID" ? 0 : balanceOf(inv);
   const od = st === "OVERDUE" ? daysOverdue(inv) : 0;
-  const canRevoke = can(user.role, "timesheets.approve") && inv.status !== "VOID" && inv.status !== "PAID" && inv.amountPaid === 0;
+  const canManagePayments = can(user.role, "payments.manage");
+  const canRevoke = can(user.role, "timesheets.approve") && inv.status !== "VOID" && inv.status !== "PAID" && inv.status !== "SETTLED" && inv.amountPaid === 0 && inv.deductionsTotal === 0;
 
   return (
     <>
@@ -50,9 +56,12 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
       {od > 0 && <div className="mb-4"><Alert tone="error">This invoice is <b>{od} days overdue</b>. Balance {formatMoney(balance)}.</Alert></div>}
       {inv.onHold && <div className="mb-4"><Alert tone="warning">On hold: automatic payment reminders are paused.</Alert></div>}
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
-        <StatCard label="Total" value={formatMoney(inv.total)} tone="blue" />
-        <StatCard label="Paid" value={formatMoney(inv.amountPaid)} tone="green" />
+      <div className="mb-6 grid gap-4 sm:grid-cols-4">
+        <StatCard label="Total" value={formatMoney(inv.total)} tone="blue" hint="Original billed amount — never changes" />
+        <StatCard label="Paid" value={formatMoney(inv.amountPaid)} tone="green" hint="Actual cash received" />
+        {inv.deductionsTotal > 0 && (
+          <StatCard label="Deductions" value={formatMoney(inv.deductionsTotal)} tone="slate" hint="Approved write-offs, not cash" />
+        )}
         <StatCard label="Balance due" value={formatMoney(balance)} tone={od ? "red" : "amber"} hint={`Due ${formatDate(inv.dueDate)}`} />
       </div>
 
@@ -60,7 +69,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
         <div className="space-y-6 xl:col-span-2">
           <Card>
             <CardBody>
-              <InvoiceActions id={inv.id} status={inv.status} onHold={inv.onHold} canVoid={inv.amountPaid === 0} dueDate={dateToInput(inv.dueDate)} />
+              <InvoiceActions id={inv.id} status={inv.status} onHold={inv.onHold} canVoid={inv.amountPaid === 0 && inv.deductionsTotal === 0} dueDate={dateToInput(inv.dueDate)} />
             </CardBody>
           </Card>
           <Card>
@@ -87,21 +96,37 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             </div>
           </Card>
           <Card>
-            <CardHeader title="Payments received" />
+            <CardHeader title="Payments received" subtitle="Actual cash, deductions and additional amounts are tracked separately." />
             {inv.payments.length === 0 ? (
               <p className="p-5 text-sm text-slate-500">No payments recorded yet.</p>
             ) : (
               <div className="table-wrap">
                 <table className="data-table">
-                  <thead><tr><th>Date</th><th>Method</th><th>Reference</th><th className="text-right">Amount</th><th /></tr></thead>
+                  <thead><tr><th>Date</th><th>Method</th><th>Reference</th><th className="text-right">Actual amount</th><th>Breakdown</th><th /></tr></thead>
                   <tbody>
                     {inv.payments.map((p) => (
-                      <tr key={p.id}>
-                        <td>{formatDate(p.paidOn)}</td>
+                      <tr key={p.id} className={p.reversedAt ? "opacity-60" : undefined}>
+                        <td className={p.reversedAt ? "line-through" : undefined}>{formatDate(p.paidOn)}</td>
                         <td>{p.method}</td>
                         <td>{p.reference ?? "—"}</td>
-                        <td className="text-right font-medium tabular-nums">{formatMoney(p.amount)}</td>
-                        <td className="text-right"><DeletePayment paymentId={p.id} /></td>
+                        <td className={`text-right font-medium tabular-nums ${p.reversedAt ? "line-through" : ""}`}>{formatMoney(p.amount)}</td>
+                        <td className="max-w-80 whitespace-normal text-xs">
+                          {p.adjustments.map((a) => (
+                            <div key={a.id} className={a.type === "DEDUCTION" ? "text-slate-500" : "text-sky-600"}>
+                              {a.type === "DEDUCTION" ? "Deduction" : "Additional"} {formatMoney(a.amount)} — {a.reason}
+                            </div>
+                          ))}
+                          {p.reversedAt && <div className="font-medium text-red-600">Reversed: {p.reversalReason}</div>}
+                          {p.correctsPaymentId && <div className="text-emerald-600">Corrects an earlier payment above</div>}
+                        </td>
+                        <td className="text-right">
+                          {canManagePayments && !p.reversedAt && (
+                            <div className="flex justify-end gap-3">
+                              <PaymentRowActions paymentId={p.id} purpose="CORRECT_PAYMENT" amount={(p.amount / 100).toFixed(2)} />
+                              <PaymentRowActions paymentId={p.id} purpose="REVERSE_PAYMENT" amount={(p.amount / 100).toFixed(2)} />
+                            </div>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -125,6 +150,24 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
                       {formatDateTime(e.createdAt)}
                       <Badge status={e.status === "SENT" ? "APPROVED" : e.status === "FAILED" ? "REJECTED" : "DRAFT"}>{e.status === "LOGGED" ? "Logged" : e.status === "SENT" ? "Sent" : "Failed"}</Badge>
                     </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+          <Card>
+            <CardHeader title="History" subtitle="Complete audit trail for this invoice and its payments" />
+            {history.length === 0 ? (
+              <p className="p-5 text-sm text-slate-500">No activity recorded yet.</p>
+            ) : (
+              <ul className="divide-y divide-slate-100">
+                {history.map((h) => (
+                  <li key={h.id} className="px-5 py-3 text-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-slate-800">{h.action.replace(/_/g, " ").toLowerCase()}</span>
+                      <span className="text-xs text-slate-500">{formatDateTime(h.createdAt)}</span>
+                    </div>
+                    {h.details && <p className="mt-0.5 text-xs text-slate-500">{h.details}</p>}
                   </li>
                 ))}
               </ul>

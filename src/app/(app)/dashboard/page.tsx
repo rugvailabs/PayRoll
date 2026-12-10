@@ -71,7 +71,7 @@ async function StaffDashboard({ oid, role }: { oid: string; role: Role }) {
       }),
       db.auditLog.findMany({ where: { organizationId: oid, NOT: { action: "LOGIN" } }, orderBy: { createdAt: "desc" }, take: 7 }),
       finance ? db.invoice.findMany({ where: { organizationId: oid, status: { not: "VOID" }, issueDate: { gte: sixAgo } }, select: { issueDate: true, total: true, status: true } }) : [],
-      finance ? db.payment.findMany({ where: { organizationId: oid, paidOn: { gte: sixAgo } }, select: { paidOn: true, amount: true } }) : [],
+      finance ? db.payment.findMany({ where: { organizationId: oid, reversedAt: null, paidOn: { gte: sixAgo } }, select: { paidOn: true, amount: true } }) : [],
     ]);
 
   const outstanding = openInvoices.reduce((a, i) => a + balanceOf(i), 0);

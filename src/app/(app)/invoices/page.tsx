@@ -102,6 +102,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
           { key: "OVERDUE", label: "Overdue", href: qs("OVERDUE") },
           { key: "DRAFT", label: "Drafts", href: qs("DRAFT"), count: draftCount },
           { key: "PAID", label: "Paid", href: qs("PAID") },
+          { key: "SETTLED", label: "Settled", href: qs("SETTLED") },
           { key: "VOID", label: "Void", href: qs("VOID") },
           { key: "ALL", label: "All", href: qs("ALL") },
         ]}

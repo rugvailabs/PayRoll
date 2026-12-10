@@ -66,6 +66,8 @@ model Organization {
   timesheets    Timesheet[]
   invoices      Invoice[]
   payments      Payment[]
+  paymentAdjustments PaymentAdjustment[]
+  verificationCodes  VerificationCode[]
   notifications Notification[]
   emailLogs     EmailLog[]
   auditLogs     AuditLog[]
@@ -327,7 +329,8 @@ model Invoice {
   subtotal       Int       @default(0)
   total          Int       @default(0)
   amountPaid     Int       @default(0)
-  status         String    @default("DRAFT") // DRAFT | SENT | PARTIAL | PAID | VOID
+  deductionsTotal Int      @default(0) // approved write-offs (e.g. BGV fee) that settle the balance without being cash received
+  status         String    @default("DRAFT") // DRAFT | SENT | PARTIAL | PAID | SETTLED | VOID
   onHold         Boolean   @default(false) // disputed: stops reminders
   notes          String?
   sentAt         DateTime?
@@ -371,6 +374,48 @@ model Payment {
   notes          String?
   recordedById   String
   createdAt      DateTime @default(now())
+
+  reversedAt      DateTime? // soft reversal — row is kept, never hard-deleted
+  reversedById    String?
+  reversalReason  String?
+  correctsPaymentId String?  // set on the NEW payment created by a "correct" action; points at the original (now reversed) payment
+  correctsPayment   Payment? @relation("PaymentCorrection", fields: [correctsPaymentId], references: [id], onDelete: SetNull)
+  correctedBy       Payment[] @relation("PaymentCorrection")
+
+  adjustments    PaymentAdjustment[]
+}
+
+/** A deduction (approved write-off, e.g. BGV fee) or an additional amount (e.g. travel allowance) tied
+ *  to one payment. Deductions reduce Invoice.deductionsTotal (settling the balance without being cash
+ *  received); additional amounts are a pure audited annotation and never affect any invoice total. */
+model PaymentAdjustment {
+  id             String   @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  paymentId      String
+  payment        Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  type           String   // DEDUCTION | ADDITIONAL
+  amount         Int
+  reason         String
+  createdById    String
+  createdAt      DateTime @default(now())
+}
+
+/** Short-lived email OTP for step-up verification before reversing/correcting a payment. */
+model VerificationCode {
+  id             String    @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  purpose        String    // e.g. REVERSE_PAYMENT, CORRECT_PAYMENT
+  relatedId      String?   // e.g. the paymentId being acted on
+  codeHash       String
+  expiresAt      DateTime
+  consumedAt     DateTime?
+  attempts       Int       @default(0)
+  createdAt      DateTime  @default(now())
+
+  @@index([userId, purpose, relatedId])
 }
 
 model Notification {

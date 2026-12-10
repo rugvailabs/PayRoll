@@ -76,6 +76,7 @@ export async function invoicePdf(inv: {
   lines: { description: string; minutes: number; rate: number; amount: number }[];
   total: number;
   amountPaid: number;
+  deductionsTotal?: number;
   notes: string | null;
   termsDays: number;
   payUrl?: string | null;
@@ -133,10 +134,12 @@ export async function invoicePdf(inv: {
   }
 
   y -= 10;
+  const deductionsTotal = inv.deductionsTotal ?? 0;
   const totals: [string, string, boolean][] = [
     ["Total", formatMoney(inv.total), true],
     ["Paid", formatMoney(inv.amountPaid), false],
-    ["Balance due", formatMoney(inv.total - inv.amountPaid), true],
+    ...(deductionsTotal > 0 ? ([["Deductions", formatMoney(deductionsTotal), false]] as [string, string, boolean][]) : []),
+    ["Balance due", formatMoney(Math.max(0, inv.total - inv.amountPaid - deductionsTotal)), true],
   ];
   totals.forEach(([k, v, b], i) => {
     text(c, k, 470, y - i * 17, { size: 10, bold: b, color: b ? INK : MUTED, right: true });

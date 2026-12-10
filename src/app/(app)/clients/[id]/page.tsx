@@ -27,7 +27,7 @@ export default async function ClientPage({
     include: {
       placements: { include: { employee: { include: { jobTitle: true } } }, orderBy: { startDate: "desc" } },
       invoices: { orderBy: { issueDate: "desc" } },
-      payments: { orderBy: { paidOn: "desc" }, include: { invoice: { select: { invoiceNumber: true, id: true } } } },
+      payments: { where: { reversedAt: null }, orderBy: { paidOn: "desc" }, include: { invoice: { select: { invoiceNumber: true, id: true } } } },
       users: { where: { role: "CLIENT" }, orderBy: { name: "asc" } },
     },
   });

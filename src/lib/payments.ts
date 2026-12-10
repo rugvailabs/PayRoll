@@ -4,15 +4,25 @@ import { audit, notifyClientUsers, notifyRoles } from "./notify";
 import { emailLayout, esc, sendEmail } from "./email";
 import { formatDate, formatMoney } from "./format";
 
+type Adjustment = { type: "DEDUCTION" | "ADDITIONAL"; amount: number; reason: string };
+
 /**
- * Applies a received payment to an invoice: creates the Payment row, updates the invoice's
- * amountPaid/status, and notifies staff and the client. Shared by the manual "Record payment"
- * form and the automatic Stripe checkout webhook below.
+ * Applies a received payment to an invoice: creates the Payment row (plus any deduction/additional
+ * adjustments), updates the invoice's amountPaid/deductionsTotal/status, and notifies staff and the
+ * client. Shared by the manual "Record payment" form and the automatic Stripe checkout webhook below.
+ *
+ * `data.amount` is always the actual cash received — never inflated by deductions, never including
+ * anything tagged ADDITIONAL beyond what genuinely arrived. Deductions reduce the invoice's effective
+ * balance (deductionsTotal) without ever counting as cash; additional amounts are a pure audited
+ * annotation and never touch any invoice total.
  */
 export async function recordPayment(
   organizationId: string,
   invoiceId: string,
-  data: { amount: number; paidOn: Date; method: string; reference?: string | null; notes?: string | null; recordedById: string; sendReceipt?: boolean },
+  data: {
+    amount: number; paidOn: Date; method: string; reference?: string | null; notes?: string | null;
+    recordedById: string; sendReceipt?: boolean; adjustments?: Adjustment[]; correctsPaymentId?: string;
+  },
 ) {
   const inv = await db.invoice.findFirst({ where: { id: invoiceId, organizationId }, include: { client: true, organization: true } });
   if (!inv) return null;
@@ -23,28 +33,43 @@ export async function recordPayment(
     if (dup) return { inv, duplicate: true as const };
   }
 
+  const adjustments = data.adjustments ?? [];
+  const deductionsAdded = adjustments.filter((a) => a.type === "DEDUCTION").reduce((a, x) => a + x.amount, 0);
+
   const newPaid = inv.amountPaid + data.amount;
-  const status = newPaid >= inv.total ? "PAID" : "PARTIAL";
-  await db.$transaction([
+  const newDeductions = inv.deductionsTotal + deductionsAdded;
+  const settled = newPaid + newDeductions >= inv.total;
+  const status = !settled ? "PARTIAL" : newDeductions > 0 ? "SETTLED" : "PAID";
+  const balance = Math.max(0, inv.total - newPaid - newDeductions);
+
+  const [payment] = await db.$transaction([
     db.payment.create({
       data: {
         organizationId, invoiceId, clientId: inv.clientId, amount: data.amount, paidOn: data.paidOn,
         method: data.method, reference: data.reference ?? null, notes: data.notes ?? null, recordedById: data.recordedById,
+        correctsPaymentId: data.correctsPaymentId ?? null,
+        adjustments: adjustments.length
+          ? { create: adjustments.map((a) => ({ organizationId, type: a.type, amount: a.amount, reason: a.reason, createdById: data.recordedById })) }
+          : undefined,
       },
     }),
-    db.invoice.update({ where: { id: invoiceId }, data: { amountPaid: newPaid, status } }),
+    db.invoice.update({ where: { id: invoiceId }, data: { amountPaid: newPaid, deductionsTotal: newDeductions, status } }),
   ]);
-  await audit(organizationId, data.recordedById, "PAYMENT", "Invoice", invoiceId, formatMoney(data.amount));
+  const detail = [
+    formatMoney(data.amount),
+    ...adjustments.map((a) => `${a.type === "DEDUCTION" ? "deduction" : "additional"} ${formatMoney(a.amount)} (${a.reason})`),
+  ].join(" · ");
+  await audit(organizationId, data.recordedById, "PAYMENT", "Invoice", invoiceId, detail);
   await notifyRoles(organizationId, ["ADMIN", "ACCOUNTANT"], {
     type: "PAYMENT_RECEIVED",
     title: `Payment received: ${inv.client.name}`,
-    body: `${formatMoney(data.amount)} on ${inv.invoiceNumber} · ${status === "PAID" ? "paid in full" : `balance ${formatMoney(inv.total - newPaid)}`}`,
+    body: `${formatMoney(data.amount)} on ${inv.invoiceNumber} · ${settled ? "settled in full" : `balance ${formatMoney(balance)}`}`,
     link: `/invoices/${invoiceId}`,
   });
   await notifyClientUsers(organizationId, inv.clientId, {
     type: "PAYMENT_RECEIVED",
     title: `Payment received: ${inv.invoiceNumber}`,
-    body: `${formatMoney(data.amount)} received${status === "PAID" ? " · paid in full" : ` · balance ${formatMoney(inv.total - newPaid)}`}`,
+    body: `${formatMoney(data.amount)} received${settled ? " · paid in full" : ` · balance ${formatMoney(balance)}`}`,
     link: `/client/invoices/${invoiceId}`,
   });
   if (data.sendReceipt) {
@@ -60,11 +85,11 @@ export async function recordPayment(
         "Thank you for your payment",
         `<p>Hello ${esc(inv.client.billingContactName ?? inv.client.name)},</p>
          <p>We received <b>${formatMoney(data.amount)}</b> on ${formatDate(data.paidOn)} for invoice <b>${esc(inv.invoiceNumber)}</b>.</p>
-         <p>${status === "PAID" ? "This invoice is now paid in full." : `Remaining balance: <b>${formatMoney(inv.total - newPaid)}</b>.`}</p>`,
+         <p>${settled ? "This invoice is now paid in full." : `Remaining balance: <b>${formatMoney(balance)}</b>.`}</p>`,
       ),
     });
   }
-  return { inv, newPaid, status, duplicate: false as const };
+  return { inv, payment, newPaid, newDeductions, status, duplicate: false as const };
 }
 
 /** Handles a completed one-time Stripe Checkout Session created for an invoice ("Pay this invoice"). */

@@ -344,8 +344,8 @@ async function revokeOneTimesheet(oid: string, user: Awaited<ReturnType<typeof r
 
   const invoice = await db.invoice.findFirst({ where: { id: ts.invoiceId, organizationId: oid }, include: { lines: true } });
   if (!invoice) return { ok: false, error: "Invoice not found." };
-  if (invoice.status === "PAID" || invoice.amountPaid > 0)
-    return { ok: false, error: "This invoice already has a payment recorded. Remove the payment before revoking." };
+  if (invoice.status === "PAID" || invoice.status === "SETTLED" || invoice.amountPaid > 0 || invoice.deductionsTotal > 0)
+    return { ok: false, error: "This invoice already has a payment or deduction recorded. Reverse it before revoking." };
 
   const invoiceDeleted = await db.$transaction(async (tx) => {
     const remainingLines = invoice.lines.filter((l) => l.timesheetId !== id);
@@ -437,7 +437,7 @@ export async function bulkRevokeInvoicesAction(fd: FormData) {
   let revoked = 0;
   let skipped = 0;
   for (const inv of invoices) {
-    if (inv.status === "VOID" || inv.status === "PAID" || inv.amountPaid > 0) {
+    if (inv.status === "VOID" || inv.status === "PAID" || inv.status === "SETTLED" || inv.amountPaid > 0 || inv.deductionsTotal > 0) {
       skipped++;
       continue;
     }

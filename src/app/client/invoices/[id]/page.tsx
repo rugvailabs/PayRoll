@@ -12,8 +12,8 @@ export default async function ClientInvoicePage({ params }: { params: Promise<{ 
   const user = await requireClientUser();
   const { id } = await params;
   const inv = await db.invoice.findFirst({
-    where: { id, organizationId: user.organizationId, clientId: user.client.id, status: { in: ["SENT", "PARTIAL", "PAID"] } },
-    include: { lines: true, payments: { orderBy: { paidOn: "desc" } } },
+    where: { id, organizationId: user.organizationId, clientId: user.client.id, status: { in: ["SENT", "PARTIAL", "PAID", "SETTLED"] } },
+    include: { lines: true, payments: { where: { reversedAt: null }, orderBy: { paidOn: "desc" } } },
   });
   if (!inv) notFound();
   const st = displayStatus(inv) === "ON_HOLD" ? inv.status : displayStatus(inv);
@@ -34,9 +34,10 @@ export default async function ClientInvoicePage({ params }: { params: Promise<{ 
         }
       />
       {od > 0 && <div className="mb-4"><Alert tone="error">This invoice is <b>{od} days past due</b>. Please arrange payment of {formatMoney(balanceOf(inv))}.</Alert></div>}
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+      <div className="mb-6 grid gap-4 sm:grid-cols-4">
         <StatCard label="Invoice amount" value={formatMoney(inv.total)} tone="blue" />
         <StatCard label="Paid" value={formatMoney(inv.amountPaid)} tone="green" />
+        {inv.deductionsTotal > 0 && <StatCard label="Deductions" value={formatMoney(inv.deductionsTotal)} tone="slate" />}
         <StatCard label="Balance due" value={formatMoney(balanceOf(inv))} tone={od ? "red" : "amber"} />
       </div>
       <div className="grid gap-6 xl:grid-cols-3">

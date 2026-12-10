@@ -216,6 +216,7 @@ const tones = {
 };
 const badgeTone: Record<string, keyof typeof tones> = {
   ACTIVE: "green", APPROVED: "green", PAID: "green",
+  SETTLED: "purple",
   SENT: "blue", SUBMITTED: "blue",
   PARTIAL: "amber",
   DRAFT: "slate", INACTIVE: "slate", ENDED: "slate", VOID: "slate",

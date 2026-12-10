@@ -1,8 +1,9 @@
 import { daysBetween, todayUtc } from "./format";
 
-type InvoiceLike = { status: string; total: number; amountPaid: number; dueDate: Date; onHold?: boolean };
+type InvoiceLike = { status: string; total: number; amountPaid: number; deductionsTotal?: number; dueDate: Date; onHold?: boolean };
 
-export const balanceOf = (i: InvoiceLike) => Math.max(0, i.total - i.amountPaid);
+/** Approved deductions (write-offs) settle the balance without ever counting as cash received. */
+export const balanceOf = (i: InvoiceLike) => Math.max(0, i.total - i.amountPaid - (i.deductionsTotal ?? 0));
 
 /** Status as shown to users: SENT/PARTIAL invoices past due become OVERDUE. */
 export function displayStatus(i: InvoiceLike): string {
