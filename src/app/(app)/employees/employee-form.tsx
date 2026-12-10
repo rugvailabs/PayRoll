@@ -6,7 +6,7 @@ import { Alert, buttonClass, Card, Field, FormSection, LinkButton, SelectField, 
 import { SubmitButton } from "@/components/ui/client";
 import {
   CATEGORIES, EMPLOYEE_STATUS, EMPLOYMENT_TYPES, ETHNICITIES, GENDERS, MARITAL, PAY_TYPES,
-  US_STATES, USER_ROLES, VETERAN, WORK_AUTH,
+  US_STATES, VETERAN, WORK_AUTH,
 } from "@/lib/options";
 import { FREQUENCIES } from "@/lib/format";
 import { createEmployeeAction, updateEmployeeAction, type EmployeeFormState } from "./actions";
@@ -194,7 +194,6 @@ export function EmployeeForm({
             </label>
             {createLogin && (
               <>
-                <SelectField label="System role" name="role" options={USER_ROLES} placeholder={false} defaultValue={d("role") || "EMPLOYEE"} error={fe.role} />
                 <Field label="How to deliver credentials" className="sm:col-span-1 xl:col-span-2">
                   <div className="space-y-2 text-sm">
                     {[

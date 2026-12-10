@@ -5,7 +5,9 @@ import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formatDateTime } from "@/lib/format";
 import { addLookupAction, removeLookupAction } from "./actions";
+import { AddStaffForm } from "./add-staff-form";
 import { OrgForm } from "./org-form";
+import { StaffRowActions } from "./staff-row-actions";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -48,7 +50,13 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const [departments, jobTitles, users] = await Promise.all([
     tab === "lists" ? db.department.findMany({ where: { organizationId: oid }, orderBy: { name: "asc" }, include: { _count: { select: { employees: true } } } }) : [],
     tab === "lists" ? db.jobTitle.findMany({ where: { organizationId: oid }, orderBy: { name: "asc" }, include: { _count: { select: { employees: true } } } }) : [],
-    tab === "users" ? db.user.findMany({ where: { organizationId: oid }, include: { employee: true }, orderBy: { name: "asc" } }) : [],
+    tab === "users"
+      ? db.user.findMany({
+          where: { organizationId: oid, role: { in: ["MANAGER", "ACCOUNTANT", "ADMIN"] } },
+          include: { employee: true },
+          orderBy: { name: "asc" },
+        })
+      : [],
   ]);
 
   return (
@@ -59,7 +67,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         tabs={[
           { key: "general", label: "General & alerts", href: "/settings" },
           { key: "lists", label: "Departments & job titles", href: "/settings?tab=lists" },
-          { key: "users", label: "Users & roles", href: "/settings?tab=users" },
+          { key: "users", label: "Staff", href: "/settings?tab=users" },
         ]}
       />
       {tab === "general" && <OrgForm d={d} />}
@@ -70,25 +78,31 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         </div>
       )}
       {tab === "users" && (
-        <Card>
-          <CardHeader title="Portal users" subtitle="Manage an employee's login and role from their employee profile." />
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last sign-in</th><th>Status</th></tr></thead>
-              <tbody>
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td>{u.employee ? <Link href={`/employees/${u.employee.id}`} className="font-medium hover:text-brand-600">{u.name}</Link> : <span className="font-medium">{u.name}</span>}</td>
-                    <td>{u.email}</td>
-                    <td>{u.role.charAt(0) + u.role.slice(1).toLowerCase()}</td>
-                    <td>{formatDateTime(u.lastLoginAt)}</td>
-                    <td><Badge status={u.isActive ? "ACTIVE" : "INACTIVE"} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+        <>
+          <AddStaffForm />
+          <Card>
+            <CardHeader title="Staff" subtitle="Internal staff logins — Manager, Accountant, and Admin. Employee and client logins are managed from their own profile pages." />
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead>
+                <tbody>
+                  {users.map((u) => (
+                    <tr key={u.id}>
+                      <td>{u.employee ? <Link href={`/employees/${u.employee.id}`} className="font-medium hover:text-brand-600">{u.name}</Link> : <span className="font-medium">{u.name}</span>}</td>
+                      <td>{u.email}</td>
+                      <td>{u.role.charAt(0) + u.role.slice(1).toLowerCase()}</td>
+                      <td>{formatDateTime(u.lastLoginAt)}</td>
+                      <td><Badge status={u.isActive ? "ACTIVE" : "INACTIVE"} /></td>
+                      <td>
+                        <StaffRowActions userId={u.id} role={u.role} isActive={u.isActive} isSelf={u.id === user.id} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </>
       )}
     </>
   );

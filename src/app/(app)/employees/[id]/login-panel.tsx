@@ -3,7 +3,6 @@
 import { useActionState } from "react";
 import { Alert, SelectField } from "@/components/ui";
 import { SubmitButton } from "@/components/ui/client";
-import { USER_ROLES } from "@/lib/options";
 import { deleteEmployeeAction, manageLoginAction, type EmployeeFormState } from "../actions";
 import { TempPasswordBox } from "../temp-password";
 
@@ -35,7 +34,6 @@ export function LoginPanel({
         <form action={action} className="space-y-3">
           <input type="hidden" name="id" value={employeeId} />
           <input type="hidden" name="op" value="create" />
-          <SelectField label="System role" name="role" options={USER_ROLES} placeholder={false} defaultValue="EMPLOYEE" />
           <SelectField
             label="Deliver credentials"
             name="credentialMode"
@@ -86,12 +84,6 @@ export function LoginPanel({
           {op("temp-manual", "Generate password to share manually", "secondary", "Reset password?")}
         </div>
       )}
-      <form action={action} className="flex items-end gap-2">
-        <input type="hidden" name="id" value={employeeId} />
-        <input type="hidden" name="op" value="role" />
-        <SelectField label="Role" name="role" options={USER_ROLES} placeholder={false} defaultValue={user.role} className="flex-1" disabled={isSelf} />
-        {!isSelf && <SubmitButton size="md" variant="secondary">Update</SubmitButton>}
-      </form>
       {!isSelf && (
         user.isActive ? (
           op("disable", "Disable login", "danger", "Disable access?")

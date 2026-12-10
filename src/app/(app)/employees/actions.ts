@@ -124,9 +124,7 @@ export async function createEmployeeAction(_: EmployeeFormState, fd: FormData): 
     fe.email = "An employee with this email already exists";
 
   const createLogin = fd.get("createLogin") === "on";
-  const role = str(fd.get("role")) ?? "EMPLOYEE";
   const credentialMode = str(fd.get("credentialMode")) ?? "INVITE"; // INVITE | TEMP_EMAIL | TEMP_MANUAL
-  if (createLogin && !["EMPLOYEE", "MANAGER", "ACCOUNTANT", "ADMIN"].includes(role)) fe.role = "Invalid role";
   if (createLogin && (await db.user.findFirst({ where: { organizationId: oid, email: data.email } })))
     fe.email = "A login with this email already exists";
 
@@ -174,7 +172,7 @@ export async function createEmployeeAction(_: EmployeeFormState, fd: FormData): 
           organizationId: oid,
           email: data.email,
           name: `${data.firstName} ${data.lastName}`,
-          role,
+          role: "EMPLOYEE",
           mustChangePassword: true,
         },
       });
@@ -267,12 +265,10 @@ export async function manageLoginAction(_: EmployeeFormState, fd: FormData): Pro
 
   if (op === "create") {
     if (emp.user) return { error: "This employee already has a login." };
-    const role = str(fd.get("role")) ?? "EMPLOYEE";
-    if (!["EMPLOYEE", "MANAGER", "ACCOUNTANT", "ADMIN"].includes(role)) return { error: "Invalid role." };
     if (await db.user.findFirst({ where: { organizationId: oid, email: emp.email } }))
       return { error: "A login with this email already exists." };
     const u = await db.user.create({
-      data: { organizationId: oid, email: emp.email, name: `${emp.firstName} ${emp.lastName}`, role },
+      data: { organizationId: oid, email: emp.email, name: `${emp.firstName} ${emp.lastName}`, role: "EMPLOYEE" },
     });
     await db.employee.update({ where: { id }, data: { userId: u.id } });
     const mode = str(fd.get("credentialMode")) ?? "INVITE";
@@ -314,15 +310,6 @@ export async function manageLoginAction(_: EmployeeFormState, fd: FormData): Pro
       await audit(oid, admin.id, "ENABLE_LOGIN", "Employee", id);
       revalidatePath(`/employees/${id}`);
       return { ok: "Login enabled." };
-    case "role": {
-      const role = str(fd.get("role")) ?? "EMPLOYEE";
-      if (!["EMPLOYEE", "MANAGER", "ACCOUNTANT", "ADMIN"].includes(role)) return { error: "Invalid role." };
-      if (emp.user.id === admin.id && role !== "ADMIN") return { error: "You cannot remove your own admin role." };
-      await db.user.update({ where: { id: emp.user.id }, data: { role } });
-      await audit(oid, admin.id, "CHANGE_ROLE", "Employee", id, role);
-      revalidatePath(`/employees/${id}`);
-      return { ok: "Role updated." };
-    }
   }
   return { error: "Unknown action." };
 }
