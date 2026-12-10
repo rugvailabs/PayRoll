@@ -3,7 +3,7 @@
 import { createPortal } from "react-dom";
 import { useActionState, useState } from "react";
 import { Alert, buttonClass, Card, CardHeader, Field, SelectField, TextField } from "@/components/ui";
-import { SubmitButton } from "@/components/ui/client";
+import { SubmitButton, useActionToast } from "@/components/ui/client";
 import { PAYMENT_METHODS } from "@/lib/options";
 import { revokeInvoicedTimesheetAction, type TsState } from "@/app/(app)/timesheets/actions";
 import {
@@ -13,6 +13,7 @@ import {
 
 export function InvoiceActions({ id, status, onHold, canVoid, dueDate }: { id: string; status: string; onHold: boolean; canVoid: boolean; dueDate: string }) {
   const [state, action] = useActionState<InvState, FormData>(invoiceOpAction, undefined);
+  useActionToast(state);
   const btn = (op: string, label: string, variant: "primary" | "secondary" | "danger" = "secondary", confirm?: string) => (
     <form action={action}>
       <input type="hidden" name="id" value={id} />
@@ -38,8 +39,6 @@ export function InvoiceActions({ id, status, onHold, canVoid, dueDate }: { id: s
           <SubmitButton variant="secondary" size="md">Update</SubmitButton>
         </form>
       )}
-      {state?.error && <Alert tone="error">{state.error}</Alert>}
-      {state?.ok && <Alert tone="success">{state.ok}</Alert>}
     </div>
   );
 }
@@ -96,7 +95,7 @@ function ReconciliationHint({ balanceCents, amountStr, deductions, additions }: 
   if (!amountStr) return null;
   if (gap > 0) {
     return (
-      <p className="text-xs text-slate-500">
+      <p className="mt-1.5 text-xs text-slate-500">
         Short by {fmtCents(gap)}. {deductionsSum > 0 ? `${fmtCents(Math.min(deductionsSum, gap))} of ${fmtCents(gap)} explained as a deduction.` : "Optionally explain it as a deduction below, or leave it as a normal partial payment."}
       </p>
     );
@@ -105,16 +104,17 @@ function ReconciliationHint({ balanceCents, amountStr, deductions, additions }: 
     const excess = -gap;
     const done = additionsSum >= excess;
     return (
-      <p className={`text-xs ${done ? "text-emerald-600" : "text-amber-600"}`}>
+      <p className={`mt-1.5 text-xs ${done ? "text-emerald-600" : "text-amber-600"}`}>
         {fmtCents(additionsSum)} of {fmtCents(excess)} excess explained as additional amount{excess === additionsSum ? "" : " — required before saving"}.
       </p>
     );
   }
-  return <p className="text-xs text-emerald-600">Matches the balance exactly — no deduction or additional amount needed.</p>;
+  return <p className="mt-1.5 text-xs text-emerald-600">Matches the balance exactly — no deduction or additional amount needed.</p>;
 }
 
 export function PaymentForm({ invoiceId, balance, today }: { invoiceId: string; balance: string; today: string }) {
   const [state, action] = useActionState<InvState, FormData>(recordPaymentAction, undefined);
+  useActionToast(state);
   const fe = state?.fieldErrors ?? {};
   const [amount, setAmount] = useState(balance);
   const [deductions, setDeductions] = useState<Row[]>([]);
@@ -125,8 +125,6 @@ export function PaymentForm({ invoiceId, balance, today }: { invoiceId: string; 
       <CardHeader title="Record payment" subtitle="Money received from the client for this invoice." />
       <form action={action} className="space-y-4 p-5">
         <input type="hidden" name="invoiceId" value={invoiceId} />
-        {state?.error && <Alert tone="error">{state.error}</Alert>}
-        {state?.ok && <Alert tone="success">{state.ok}</Alert>}
         <div>
           <TextField label="Amount received (USD)" name="amount" inputMode="decimal" required value={amount} onChange={(e) => setAmount(e.target.value)} error={fe.amount} />
           <ReconciliationHint balanceCents={balanceCents} amountStr={amount} deductions={deductions} additions={additions} />
@@ -149,12 +147,12 @@ export function PaymentForm({ invoiceId, balance, today }: { invoiceId: string; 
 /** Pulls a timesheet back off this invoice when a client disputes it. */
 export function RevokeTimesheet({ id }: { id: string }) {
   const [state, action] = useActionState<TsState, FormData>(revokeInvoicedTimesheetAction, undefined);
+  useActionToast(state);
   if (state?.ok) return <p className="mt-1 text-xs font-medium text-emerald-600">{state.ok}</p>;
   return (
     <form action={action} className="mt-2 space-y-1.5">
       <input type="hidden" name="id" value={id} />
       <input name="note" placeholder="Reason for the employee (optional)" className="control h-8 text-xs" />
-      {state?.error && <p className="text-xs font-medium text-red-600">{state.error}</p>}
       <SubmitButton variant="danger" size="sm" pendingText="Revoking…" confirm="Pull this timesheet back for correction?">
         Revoke from invoice
       </SubmitButton>
@@ -163,10 +161,15 @@ export function RevokeTimesheet({ id }: { id: string }) {
 }
 
 /** Reverse or correct a payment: mandatory reason + email OTP (two-step verification) before anything happens. */
-export function PaymentRowActions({ paymentId, purpose, amount }: { paymentId: string; purpose: "REVERSE_PAYMENT" | "CORRECT_PAYMENT"; amount: string }) {
+export function PaymentRowActions({
+  paymentId, purpose, amount, remainingCents,
+}: { paymentId: string; purpose: "REVERSE_PAYMENT" | "CORRECT_PAYMENT"; amount: string; remainingCents?: number }) {
   const [codeState, codeAction] = useActionState<InvState, FormData>(requestPaymentCodeAction, undefined);
   const [finalState, finalAction] = useActionState<InvState, FormData>(purpose === "REVERSE_PAYMENT" ? reversePaymentAction : correctPaymentAction, undefined);
   const [open, setOpen] = useState(false);
+  const [correctedAmount, setCorrectedAmount] = useState(amount);
+  const [deductions, setDeductions] = useState<Row[]>([]);
+  const [additions, setAdditions] = useState<Row[]>([]);
   const codeSent = !!codeState?.ok;
   const label = purpose === "REVERSE_PAYMENT" ? "Reverse" : "Correct";
 
@@ -177,8 +180,8 @@ export function PaymentRowActions({ paymentId, purpose, amount }: { paymentId: s
       </button>
       {open &&
         createPortal(
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" onClick={() => setOpen(false)}>
-            <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+            <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
               <h3 className="text-base font-semibold text-slate-900">{label} payment</h3>
               <p className="mt-1 text-xs text-slate-500">Requires a reason and a one-time code emailed to your account. This never edits the original record in place.</p>
 
@@ -203,10 +206,20 @@ export function PaymentRowActions({ paymentId, purpose, amount }: { paymentId: s
                 {purpose === "CORRECT_PAYMENT" && (
                   <div className="space-y-3 rounded-lg bg-slate-50 p-3">
                     <p className="text-xs font-medium text-slate-600">Corrected payment (original ${amount} will be reversed)</p>
-                    <TextField label="Corrected amount received" name="amount" inputMode="decimal" required defaultValue={amount} />
+                    <div>
+                      <TextField
+                        label="Corrected amount received" name="amount" inputMode="decimal" required
+                        value={correctedAmount} onChange={(e) => setCorrectedAmount(e.target.value)}
+                      />
+                      {remainingCents !== undefined && (
+                        <ReconciliationHint balanceCents={remainingCents} amountStr={correctedAmount} deductions={deductions} additions={additions} />
+                      )}
+                    </div>
                     <TextField label="Payment date" name="paidOn" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} />
                     <SelectField label="Method" name="method" options={PAYMENT_METHODS} placeholder={false} defaultValue="ACH" />
                     <TextField label="Reference / check #" name="reference" />
+                    <AdjustmentRows prefix="deduction" label="Deductions (e.g. BGV fee — settles the balance, not cash received)" rows={deductions} setRows={setDeductions} />
+                    <AdjustmentRows prefix="additional" label="Additional amounts (e.g. travel allowance — cash received, not invoice revenue)" rows={additions} setRows={setAdditions} />
                   </div>
                 )}
 

@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Download, FileArchive, RotateCcw, Send } from "lucide-react";
-import { Alert, Badge, buttonClass, Card, EmptyState, LinkButton, PageHeader, Tabs, Toolbar } from "@/components/ui";
-import { SubmitButton } from "@/components/ui/client";
+import { Badge, buttonClass, Card, EmptyState, LinkButton, PageHeader, Tabs, Toolbar } from "@/components/ui";
+import { SubmitButton, ToastFire } from "@/components/ui/client";
 import { DownloadSelected, SelectAll } from "@/components/select-all";
 import { can, requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -46,6 +46,24 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
   };
   const isDraft = status === "DRAFT";
 
+  const pendingToasts: { tone: "success" | "error" | "warning"; message: string }[] = [];
+  if (sp.raised !== undefined)
+    pendingToasts.push({ tone: "success", message: `Raised ${sp.raised} draft invoice(s). Recheck the drafts below, then select them and click Send to clients.` });
+  if (sp.sent)
+    pendingToasts.push({
+      tone: sp.failed ? "warning" : "success",
+      message: `${sp.sent} invoice(s) emailed to clients with the invoice PDF and approved timesheets attached.${sp.failed ? ` ${sp.failed} failed to send. Check the Email Outbox.` : ""}`,
+    });
+  if (sp.revoked)
+    pendingToasts.push({ tone: "success", message: "Timesheet revoked. That was the invoice's only line, so the invoice was removed. The employee can now update and resubmit it." });
+  if (sp.bulkRevoked !== undefined)
+    pendingToasts.push({
+      tone: "success",
+      message: `Revoked ${sp.bulkRevoked} timesheet(s) from the selected invoices. The employees can now update and resubmit them.${sp.bulkSkipped ? ` ${sp.bulkSkipped} invoice(s) were skipped (void, paid, or already have a payment recorded).` : ""}`,
+    });
+  if (sp.revokeError)
+    pendingToasts.push({ tone: "error", message: sp.revokeError === "none" ? "Select at least one invoice to revoke." : "You need invoice and timesheet-approval access to revoke." });
+
   return (
     <>
       <PageHeader
@@ -59,40 +77,8 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
         }
       />
 
-      {sp.raised !== undefined && (
-        <div className="mb-4">
-          <Alert tone="success">
-            Raised <b>{sp.raised}</b> draft invoice(s). Recheck the drafts below, then select them and click <b>Send to clients</b>.
-          </Alert>
-        </div>
-      )}
-      {sp.sent && (
-        <div className="mb-4">
-          <Alert tone={sp.failed ? "warning" : "success"}>
-            {sp.sent} invoice(s) emailed to clients with the invoice PDF and approved timesheets attached.
-            {sp.failed && ` ${sp.failed} failed to send. Check the Email Outbox.`}
-          </Alert>
-        </div>
-      )}
-      {sp.revoked && (
-        <div className="mb-4">
-          <Alert tone="success">Timesheet revoked. That was the invoice&apos;s only line, so the invoice was removed. The employee can now update and resubmit it.</Alert>
-        </div>
-      )}
-      {sp.bulkRevoked !== undefined && (
-        <div className="mb-4">
-          <Alert tone="success">
-            Revoked <b>{sp.bulkRevoked}</b> timesheet(s) from the selected invoices. The employees can now update and resubmit them.
-            {sp.bulkSkipped && ` ${sp.bulkSkipped} invoice(s) were skipped (void, paid, or already have a payment recorded).`}
-          </Alert>
-        </div>
-      )}
-      {sp.revokeError && (
-        <div className="mb-4">
-          <Alert tone="error">
-            {sp.revokeError === "none" ? "Select at least one invoice to revoke." : "You need invoice and timesheet-approval access to revoke."}
-          </Alert>
-        </div>
+      {pendingToasts.length > 0 && (
+        <ToastFire toasts={pendingToasts} clearParams={["raised", "sent", "failed", "revoked", "bulkRevoked", "bulkSkipped", "revokeError"]} />
       )}
 
       <Tabs

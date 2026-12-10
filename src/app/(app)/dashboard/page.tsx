@@ -148,7 +148,7 @@ async function StaffDashboard({ oid, role }: { oid: string; role: Role }) {
 
       {approvedUninvoiced > 0 && can(role, "invoices.manage") && (
         <div className="grid gap-3 md:grid-cols-2">
-          <Link href="/invoices/new" className="group flex items-center justify-between rounded-xl border border-brand-100 bg-brand-50/60 px-4 py-3 text-sm transition hover:border-brand-200">
+          <Link href="/timesheets?status=READY" className="group flex items-center justify-between rounded-xl border border-brand-100 bg-brand-50/60 px-4 py-3 text-sm transition hover:border-brand-200">
             <span className="text-brand-800"><b>{approvedUninvoiced}</b> approved timesheet(s) ready to invoice</span>
             <ArrowRight size={16} className="text-brand-600 transition group-hover:translate-x-0.5" />
           </Link>

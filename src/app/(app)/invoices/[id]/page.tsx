@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Alert, Badge, Card, CardBody, CardHeader, DescList, PageHeader, StatCard } from "@/components/ui";
+import { ToastFire } from "@/components/ui/client";
 import { can, requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { centsToInput, dateToInput, formatDate, formatDateTime, formatMinutes, formatMoney, fullName, todayUtc } from "@/lib/format";
@@ -52,7 +53,12 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           </span>
         }
       />
-      {created && <div className="mb-4"><Alert tone="success">Invoice created{inv.status === "SENT" ? " and sent to the client" : ""}.</Alert></div>}
+      {created && (
+        <ToastFire
+          toasts={[{ tone: "success", message: `Invoice created${inv.status === "SENT" ? " and sent to the client" : ""}.` }]}
+          clearParams={["created"]}
+        />
+      )}
       {od > 0 && <div className="mb-4"><Alert tone="error">This invoice is <b>{od} days overdue</b>. Balance {formatMoney(balance)}.</Alert></div>}
       {inv.onHold && <div className="mb-4"><Alert tone="warning">On hold: automatic payment reminders are paused.</Alert></div>}
 
@@ -122,7 +128,15 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
                         <td className="text-right">
                           {canManagePayments && !p.reversedAt && (
                             <div className="flex justify-end gap-3">
-                              <PaymentRowActions paymentId={p.id} purpose="CORRECT_PAYMENT" amount={(p.amount / 100).toFixed(2)} />
+                              <PaymentRowActions
+                                paymentId={p.id} purpose="CORRECT_PAYMENT" amount={(p.amount / 100).toFixed(2)}
+                                remainingCents={Math.max(
+                                  0,
+                                  inv.total
+                                    - Math.max(0, inv.amountPaid - p.amount)
+                                    - Math.max(0, inv.deductionsTotal - p.adjustments.filter((a) => a.type === "DEDUCTION").reduce((a, x) => a + x.amount, 0)),
+                                )}
+                              />
                               <PaymentRowActions paymentId={p.id} purpose="REVERSE_PAYMENT" amount={(p.amount / 100).toFixed(2)} />
                             </div>
                           )}

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { FileArchive } from "lucide-react";
 import { Alert, Badge, buttonClass, Card, EmptyState, LinkButton, PageHeader, Tabs } from "@/components/ui";
-import { SubmitButton } from "@/components/ui/client";
+import { SubmitButton, ToastFire } from "@/components/ui/client";
 import { can, requirePermission } from "@/lib/auth";
 import { DownloadSelected, SelectAll } from "@/components/select-all";
 import { db } from "@/lib/db";
@@ -28,12 +28,14 @@ export default async function TimesheetsPage({
   const periodStart = monthRangeFilter(from, to);
   const hideSentBack = { NOT: { status: "DRAFT", sentBackAt: { not: null } } };
 
-  const [counts, clients, employees] = await Promise.all([
+  const [counts, readyCount, clients, employees] = await Promise.all([
     db.timesheet.groupBy({ by: ["status"], where: { organizationId: oid, ...hideSentBack }, _count: true }),
+    db.timesheet.count({ where: { organizationId: oid, status: "APPROVED", invoiceId: null, ...hideSentBack } }),
     db.client.findMany({ where: { organizationId: oid }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.employee.findMany({ where: { organizationId: oid }, orderBy: [{ firstName: "asc" }, { lastName: "asc" }], select: { id: true, firstName: true, lastName: true } }),
   ]);
   const countOf = (s: string) => counts.find((c) => c.status === s)?._count ?? 0;
+  const isReady = status === "READY";
   const qs = (s: string) =>
     `/timesheets?status=${s}${client ? `&client=${client}` : ""}${employee ? `&employee=${employee}` : ""}${from ? `&from=${from}` : ""}${to ? `&to=${to}` : ""}`;
 
@@ -69,7 +71,7 @@ export default async function TimesheetsPage({
       : await db.timesheet.findMany({
           where: {
             organizationId: oid,
-            ...(status !== "ALL" ? { status } : {}),
+            ...(isReady ? { status: "APPROVED", invoiceId: null } : status !== "ALL" ? { status } : {}),
             ...(client ? { placement: { clientId: client } } : {}),
             ...(employee ? { employeeId: employee } : {}),
             ...(periodStart ? { periodStart } : {}),
@@ -85,6 +87,15 @@ export default async function TimesheetsPage({
           take: 300,
         });
 
+  const pendingToasts: { tone: "success" | "error"; message: string }[] = [];
+  if (approved) pendingToasts.push({ tone: "success", message: `${approved} timesheet(s) approved.` });
+  if (sentBack) pendingToasts.push({ tone: "success", message: `Sent back ${sentBack} timesheet(s) to the employee(s).` });
+  if (raiseError)
+    pendingToasts.push({
+      tone: "error",
+      message: raiseError === "none" ? "Select at least one approved timesheet to raise." : raiseError === "permission" ? "You need invoice access to raise." : raiseError,
+    });
+
   return (
     <>
       <PageHeader
@@ -92,19 +103,11 @@ export default async function TimesheetsPage({
         subtitle="Review submitted timesheets and approve them for invoicing."
         actions={<LinkButton href="/timesheets/new" variant="secondary">+ Enter timesheet</LinkButton>}
       />
-      {approved && <div className="mb-4"><Alert tone="success">{approved} timesheet(s) approved.</Alert></div>}
-      {sentBack && <div className="mb-4"><Alert tone="success">Sent back {sentBack} timesheet(s) to the employee(s).</Alert></div>}
-      {raiseError && (
-        <div className="mb-4">
-          <Alert tone="error">
-            {raiseError === "none" ? "Select at least one approved timesheet to raise." : raiseError === "permission" ? "You need invoice access to raise." : raiseError}
-          </Alert>
-        </div>
-      )}
-      {status === "APPROVED" && canRaise && (
+      {pendingToasts.length > 0 && <ToastFire toasts={pendingToasts} clearParams={["approved", "sentBack", "raiseError"]} />}
+      {(status === "APPROVED" || isReady) && canRaise && (
         <div className="mb-4">
           <Alert tone="info">
-            Select approved timesheets and click <b>Raise invoices</b>. This creates a <b>draft invoice per candidate</b>.
+            Select approved timesheets and click <b>Raise invoices</b>. This creates a <b>separate draft invoice for each timesheet</b>.
             Nothing is emailed until you review the drafts and send them from Invoices.
           </Alert>
         </div>
@@ -114,6 +117,7 @@ export default async function TimesheetsPage({
         tabs={[
           { key: "SUBMITTED", label: "Pending approval", href: qs("SUBMITTED"), count: countOf("SUBMITTED") },
           { key: "APPROVED", label: "Approved", href: qs("APPROVED"), count: countOf("APPROVED") },
+          { key: "READY", label: "Ready to invoice", href: qs("READY"), count: readyCount },
           { key: "REJECTED", label: "Rejected", href: qs("REJECTED"), count: countOf("REJECTED") },
           { key: "DRAFT", label: "Drafts", href: qs("DRAFT"), count: countOf("DRAFT") },
           { key: "MISSING", label: "Missing", href: qs("MISSING") },
@@ -166,9 +170,16 @@ export default async function TimesheetsPage({
             </div>
           )
         ) : timesheets.length === 0 ? (
-          <EmptyState title="No timesheets" description={status === "SUBMITTED" ? "Nothing is waiting for approval." : undefined} />
+          <EmptyState
+            title={isReady ? "Nothing waiting" : "No timesheets"}
+            description={
+              status === "SUBMITTED" ? "Nothing is waiting for approval."
+              : isReady ? "Every approved timesheet has already been invoiced."
+              : undefined
+            }
+          />
         ) : (
-          <form action={status === "APPROVED" ? raiseAction : bulkApproveAction}>
+          <form action={status === "APPROVED" || isReady ? raiseAction : bulkApproveAction}>
             <div className="table-wrap">
               <table className="data-table">
                 <thead>
@@ -230,7 +241,7 @@ export default async function TimesheetsPage({
                   <FileArchive size={16} /> Download selected (ZIP)
                 </DownloadSelected>
                 {status === "SUBMITTED" && <SubmitButton variant="success" pendingText="Approving…" confirm="Approve all selected timesheets?">Approve selected</SubmitButton>}
-                {status === "APPROVED" && canRaise && <SubmitButton pendingText="Raising…" confirm="Raise invoices for the selected timesheets?">Raise invoices</SubmitButton>}
+                {(status === "APPROVED" || isReady) && canRaise && <SubmitButton pendingText="Raising…" confirm="Raise invoices for the selected timesheets?">Raise invoices</SubmitButton>}
                 {status === "DRAFT" && <BulkSendBackButton />}
               </div>
             </div>

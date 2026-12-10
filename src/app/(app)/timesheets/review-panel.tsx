@@ -2,12 +2,13 @@
 
 import { useActionState, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Alert, Card, CardHeader } from "@/components/ui";
-import { SubmitButton } from "@/components/ui/client";
+import { Card, CardHeader } from "@/components/ui";
+import { SubmitButton, useActionToast } from "@/components/ui/client";
 import { raiseAction, reviewTimesheetAction, type TsState } from "./actions";
 
 export function ReviewPanel({ id, status, locked, canRaise }: { id: string; status: string; locked: boolean; canRaise: boolean }) {
   const [state, action] = useActionState<TsState, FormData>(reviewTimesheetAction, undefined);
+  useActionToast(state);
   const [clickedDecision, setClickedDecision] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   // See editor.tsx: a clicked submit button's name/value isn't reliably in the FormData for the
@@ -23,8 +24,6 @@ export function ReviewPanel({ id, status, locked, canRaise }: { id: string; stat
       <form ref={formRef} action={action} className="space-y-3 p-5">
         <input type="hidden" name="id" value={id} />
         <input type="hidden" name="decision" value={clickedDecision ?? ""} readOnly />
-        {state?.error && <Alert tone="error">{state.error}</Alert>}
-        {state?.ok && <Alert tone="success">{state.ok}</Alert>}
         {status === "SUBMITTED" && (
           <>
             <textarea name="reviewNote" placeholder="Note to employee (required when rejecting)" className="control min-h-16" />

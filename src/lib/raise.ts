@@ -4,8 +4,8 @@ import { addDays, todayUtc } from "./format";
 import { linesFromTimesheets } from "./invoicing";
 
 /**
- * Bulk "Raise" from approved timesheets: one DRAFT invoice per candidate per client, for
- * timesheets not yet invoiced. Nothing is emailed here; the admin reviews the drafts and sends them.
+ * Bulk "Raise" from approved timesheets: one DRAFT invoice per timesheet, for timesheets not yet
+ * invoiced. Nothing is emailed here; the admin reviews the drafts and sends them.
  */
 export async function raiseFromTimesheets(organizationId: string, ids: string[]) {
   const timesheets = await db.timesheet.findMany({
@@ -19,8 +19,7 @@ export async function raiseFromTimesheets(organizationId: string, ids: string[])
   return db.$transaction(async (tx) => {
     const groups = new Map<string, typeof timesheets>();
     for (const t of timesheets) {
-      const key = `${t.employeeId}:${t.placement.clientId}`;
-      groups.set(key, [...(groups.get(key) ?? []), t]);
+      groups.set(t.id, [t]);
     }
     let invoices = 0;
     for (const group of groups.values()) {
