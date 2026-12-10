@@ -2,18 +2,19 @@ import "server-only";
 import crypto from "crypto";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 
-// Cloudflare R2 (S3-compatible) object storage. Local disk doesn't survive a redeploy or a second
-// instance on serverless/free-tier hosts, so every environment — including local dev — stores
-// uploads here rather than on disk.
-const BUCKET = process.env.R2_BUCKET_NAME;
+// Supabase Storage (S3-compatible) object storage. Local disk doesn't survive a redeploy or a
+// second instance on serverless/free-tier hosts, so every environment — including local dev —
+// stores uploads here rather than on disk.
+const BUCKET = process.env.SUPABASE_STORAGE_BUCKET;
+const CONFIG_ERROR = "File storage is not configured (SUPABASE_S3_ENDPOINT/SUPABASE_S3_REGION/SUPABASE_S3_ACCESS_KEY_ID/SUPABASE_S3_SECRET_ACCESS_KEY/SUPABASE_STORAGE_BUCKET).";
 
 const s3 = new S3Client({
-  region: "auto",
-  endpoint: process.env.R2_ACCOUNT_ID ? `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : undefined,
+  region: process.env.SUPABASE_S3_REGION ?? "us-east-1",
+  endpoint: process.env.SUPABASE_S3_ENDPOINT,
   forcePathStyle: true,
   credentials: {
-    accessKeyId: process.env.R2_ACCESS_KEY_ID ?? "",
-    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY ?? "",
+    accessKeyId: process.env.SUPABASE_S3_ACCESS_KEY_ID ?? "",
+    secretAccessKey: process.env.SUPABASE_S3_SECRET_ACCESS_KEY ?? "",
   },
 });
 
@@ -53,7 +54,7 @@ function objectKey(organizationId: string, storedName: string) {
 }
 
 export async function saveUpload(organizationId: string, file: File) {
-  if (!BUCKET) throw new Error("File storage is not configured (R2_BUCKET_NAME/R2_ACCOUNT_ID/R2_ACCESS_KEY_ID/R2_SECRET_ACCESS_KEY).");
+  if (!BUCKET) throw new Error(CONFIG_ERROR);
   const storedName = crypto.randomBytes(16).toString("hex") + ALLOWED[file.type];
   await s3.send(new PutObjectCommand({
     Bucket: BUCKET,
@@ -65,7 +66,7 @@ export async function saveUpload(organizationId: string, file: File) {
 }
 
 export async function readUpload(organizationId: string, storedName: string) {
-  if (!BUCKET) throw new Error("File storage is not configured (R2_BUCKET_NAME/R2_ACCOUNT_ID/R2_ACCESS_KEY_ID/R2_SECRET_ACCESS_KEY).");
+  if (!BUCKET) throw new Error(CONFIG_ERROR);
   const res = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: objectKey(organizationId, storedName) }));
   const bytes = await res.Body!.transformToByteArray();
   return Buffer.from(bytes);
