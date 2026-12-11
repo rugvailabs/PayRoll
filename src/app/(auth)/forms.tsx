@@ -172,7 +172,7 @@ export function ForgotPasswordForm({ portal }: { portal?: string }) {
           label="Company code"
           name="company"
           placeholder="Optional"
-          hint="Only needed if your email is used by more than one company."
+          hint="If your email is used at more than one company, we'll send a reset link for each — enter a code here only to limit it to one."
           error={fe.company}
           defaultValue={state?.values?.company}
         />

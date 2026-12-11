@@ -122,13 +122,18 @@ export async function requestPasswordResetAction(_: FormState, formData: FormDat
     where: { email, isActive: true, ...(company ? { organization: { slug: company } } : {}) },
   });
   if (candidates.length === 0) return { error: "No account found with that email.", values };
-  if (candidates.length > 1) {
-    return { error: "This email belongs to more than one company. Enter your company code.", fieldErrors: { company: "Required" }, values };
+  // The same email can have a login at more than one company. Rather than blocking on a company
+  // code the user may not know offhand, send a reset link to every matching account — each email
+  // names its own company, so whichever one they meant is unambiguous once it lands in their inbox.
+  for (const user of candidates) {
+    await sendPasswordReset(user.id);
+    await audit(user.organizationId, user.id, "PASSWORD_RESET_REQUESTED", "User", user.id);
   }
-  const user = candidates[0];
-  await sendPasswordReset(user.id);
-  await audit(user.organizationId, user.id, "PASSWORD_RESET_REQUESTED", "User", user.id);
-  return { ok: `We've sent a password reset link to ${user.email}.` };
+  return {
+    ok: candidates.length > 1
+      ? `This email is used at ${candidates.length} companies — we've sent a password reset link for each to ${email}.`
+      : `We've sent a password reset link to ${email}.`,
+  };
 }
 
 export async function setPasswordAction(_: FormState, formData: FormData): Promise<FormState> {
