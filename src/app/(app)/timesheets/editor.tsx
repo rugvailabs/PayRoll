@@ -128,6 +128,14 @@ export function TimesheetEditor({
                   const otMin = v.type === "WORKED" ? toMinutes(v.ot) : 0;
                   const disabled = !editable || !d.inRange;
                   const setDay = (patch: Partial<DayValue>) => setValues((p) => ({ ...p, [d.key]: { ...p[d.key], ...patch } }));
+                  // Leave is granted against scheduled work days — a weekend was never going to be
+                  // worked anyway, so "taking leave" on one isn't a meaningful concept. Restrict the
+                  // option list to Worked (any pre-existing non-Worked value still shows, so old data
+                  // isn't hidden, it just can't be newly chosen) rather than merely greying it out,
+                  // which would still let someone pick a type that doesn't correspond to real policy.
+                  const typeOptions: DayType[] = d.weekend
+                    ? (["WORKED", ...(v.type !== "WORKED" ? [v.type] : [])] as DayType[])
+                    : (Object.keys(DAY_TYPE_LABEL) as DayType[]);
                   return (
                     <tr key={d.key} className={cn(d.weekend && "bg-slate-100", !d.inRange && "opacity-40")}>
                       <td className="font-medium">{d.label}</td>
@@ -135,7 +143,7 @@ export function TimesheetEditor({
                       <td className="py-1.5">
                         <select
                           value={v.type}
-                          disabled={disabled}
+                          disabled={disabled || (d.weekend && typeOptions.length < 2)}
                           onChange={(e) => {
                             const type = e.target.value as DayType;
                             // Switching into a leave type for the first time needs a starting duration —
@@ -145,7 +153,7 @@ export function TimesheetEditor({
                           }}
                           className="control w-full text-sm"
                         >
-                          {(Object.keys(DAY_TYPE_LABEL) as DayType[]).map((t) => (
+                          {typeOptions.map((t) => (
                             <option key={t} value={t}>{DAY_TYPE_LABEL[t]}</option>
                           ))}
                         </select>
