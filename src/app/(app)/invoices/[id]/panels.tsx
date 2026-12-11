@@ -60,14 +60,14 @@ function AdjustmentRows({ prefix, label, rows, setRows }: { prefix: "deduction" 
         <div key={i} className="flex gap-2">
           <div className="w-28 shrink-0">
             <input
-              name={`${prefix}Amount`} value={row.amount} placeholder="Amount" inputMode="decimal"
+              name={`${prefix}Amount`} value={row.amount} placeholder="Amount" inputMode="decimal" required
               onChange={(e) => setRows((r) => r.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))}
               className="control"
             />
           </div>
           <div className="min-w-0 flex-1">
             <input
-              name={`${prefix}Reason`} value={row.reason} placeholder="Reason"
+              name={`${prefix}Reason`} value={row.reason} placeholder="Reason" required
               onChange={(e) => setRows((r) => r.map((x, j) => (j === i ? { ...x, reason: e.target.value } : x)))}
               className="control"
             />
@@ -114,7 +114,6 @@ function ReconciliationHint({ balanceCents, amountStr, deductions, additions }: 
 
 export function PaymentForm({ invoiceId, balance, today }: { invoiceId: string; balance: string; today: string }) {
   const [state, action] = useActionState<InvState, FormData>(recordPaymentAction, undefined);
-  useActionToast(state);
   const fe = state?.fieldErrors ?? {};
   const [amount, setAmount] = useState(balance);
   const [deductions, setDeductions] = useState<Row[]>([]);
@@ -125,6 +124,8 @@ export function PaymentForm({ invoiceId, balance, today }: { invoiceId: string; 
       <CardHeader title="Record payment" subtitle="Money received from the client for this invoice." />
       <form action={action} className="space-y-4 p-5">
         <input type="hidden" name="invoiceId" value={invoiceId} />
+        {state?.error && <Alert tone="error">{state.error}</Alert>}
+        {state?.ok && <Alert tone="success">{state.ok}</Alert>}
         <div>
           <TextField label="Amount received (USD)" name="amount" inputMode="decimal" required value={amount} onChange={(e) => setAmount(e.target.value)} error={fe.amount} />
           <ReconciliationHint balanceCents={balanceCents} amountStr={amount} deductions={deductions} additions={additions} />
