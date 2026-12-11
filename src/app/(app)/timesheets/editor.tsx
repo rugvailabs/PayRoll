@@ -129,7 +129,7 @@ export function TimesheetEditor({
                   const disabled = !editable || !d.inRange;
                   const setDay = (patch: Partial<DayValue>) => setValues((p) => ({ ...p, [d.key]: { ...p[d.key], ...patch } }));
                   return (
-                    <tr key={d.key} className={cn(d.weekend && "bg-slate-50/80", !d.inRange && "opacity-40")}>
+                    <tr key={d.key} className={cn(d.weekend && "bg-slate-100", !d.inRange && "opacity-40")}>
                       <td className="font-medium">{d.label}</td>
                       <td className={cn(d.weekend ? "text-slate-400" : "text-slate-600")}>{d.dow}</td>
                       <td className="py-1.5">

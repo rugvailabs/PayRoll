@@ -48,7 +48,7 @@ export function LoginForm({ next, initialPortal, inactive }: { next?: string; in
         {state?.error && <Alert tone="error">{state.error}</Alert>}
         <input type="hidden" name="next" value={next ?? ""} />
         <input type="hidden" name="portal" value={portal} />
-        <TextField label="Email" name="email" type="email" autoComplete="email" required autoFocus />
+        <TextField label="Email" name="email" type="email" autoComplete="email" required autoFocus defaultValue={state?.values?.email} />
         <div>
           <PasswordField label="Password" name="password" autoComplete="current-password" required />
           <p className="mt-1.5 text-right">
@@ -63,6 +63,7 @@ export function LoginForm({ next, initialPortal, inactive }: { next?: string; in
           placeholder="Optional"
           hint="Only needed if your email is used by more than one company."
           error={state?.fieldErrors?.company}
+          defaultValue={state?.values?.company}
         />
         <SubmitButton className="w-full" size="lg" pendingText="Signing in…">
           Sign in as {current.label.toLowerCase()}
@@ -88,9 +89,9 @@ export function SignupForm() {
   return (
     <form action={action} className="space-y-4">
       {state?.error && <Alert tone="error">{state.error}</Alert>}
-      <TextField label="Company name" name="orgName" required error={fe.orgName} autoFocus />
-      <TextField label="Your full name" name="name" required error={fe.name} />
-      <TextField label="Work email" name="email" type="email" required error={fe.email} />
+      <TextField label="Company name" name="orgName" required error={fe.orgName} autoFocus defaultValue={state?.values?.orgName} />
+      <TextField label="Your full name" name="name" required error={fe.name} defaultValue={state?.values?.name} />
+      <TextField label="Work email" name="email" type="email" required error={fe.email} defaultValue={state?.values?.email} />
       <PasswordField
         label="Password"
         name="password"
@@ -166,13 +167,14 @@ export function ForgotPasswordForm({ portal }: { portal?: string }) {
       <p className="mb-7 mt-1.5 text-sm text-slate-500">Enter your account email and we&apos;ll send you a link to reset it.</p>
       <form action={action} className="space-y-4">
         {state?.error && <Alert tone="error">{state.error}</Alert>}
-        <TextField label="Email" name="email" type="email" autoComplete="email" required autoFocus />
+        <TextField label="Email" name="email" type="email" autoComplete="email" required autoFocus defaultValue={state?.values?.email} />
         <TextField
           label="Company code"
           name="company"
           placeholder="Optional"
           hint="Only needed if your email is used by more than one company."
           error={fe.company}
+          defaultValue={state?.values?.company}
         />
         <SubmitButton className="w-full" size="lg" pendingText="Sending…">Send reset link</SubmitButton>
         <p className="text-center text-sm text-slate-500">

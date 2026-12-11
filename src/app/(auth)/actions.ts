@@ -9,7 +9,9 @@ import { getSession } from "@/lib/auth";
 import { audit } from "@/lib/notify";
 import { str } from "@/lib/format";
 
-export type FormState = { error?: string; fieldErrors?: Record<string, string>; ok?: string } | undefined;
+// `values` echoes back the non-sensitive fields the user already typed (never a password) so a
+// validation failure only asks them to fix the one bad field instead of retyping the whole form.
+export type FormState = { error?: string; fieldErrors?: Record<string, string>; ok?: string; values?: Record<string, string> } | undefined;
 
 async function startSession(user: { id: string; organizationId: string; role: string; name: string; email: string }) {
   const token = await signSession({
@@ -31,7 +33,8 @@ export async function loginAction(_: FormState, formData: FormData): Promise<For
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
   const company = str(formData.get("company"))?.toLowerCase();
-  if (!email || !password) return { error: "Enter your email and password." };
+  const values = { email, company: company ?? "" };
+  if (!email || !password) return { error: "Enter your email and password.", values };
 
   const portal = String(formData.get("portal") ?? "admin"); // admin | employee | client
   const candidates = await db.user.findMany({
@@ -42,18 +45,18 @@ export async function loginAction(_: FormState, formData: FormData): Promise<For
   for (const u of candidates) {
     if (u.passwordHash && (await verifyPassword(password, u.passwordHash))) matches.push(u);
   }
-  if (matches.length === 0) return { error: "Invalid email or password." };
+  if (matches.length === 0) return { error: "Invalid email or password.", values };
   if (matches.length > 1) {
-    return { error: "This email belongs to more than one company. Enter your company code.", fieldErrors: { company: "Required" } };
+    return { error: "This email belongs to more than one company. Enter your company code.", fieldErrors: { company: "Required" }, values };
   }
   const user = matches[0];
   // Each tab only signs in its own kind of account.
   const isClient = user.role === "CLIENT";
-  if (portal === "client" && !isClient) return { error: "This is not a client account. Use the Admin or Employee tab." };
-  if (portal !== "client" && isClient) return { error: "This is a client account. Use the Client tab." };
-  if (portal === "employee" && !user.employee) return { error: "No employee profile is linked to this account. Use the Admin tab." };
-  if (portal === "admin" && user.role === "EMPLOYEE") return { error: "This is an employee account. Use the Employee tab." };
-  if (isClient && user.client?.status !== "ACTIVE") return { error: "Portal access for your company is currently disabled." };
+  if (portal === "client" && !isClient) return { error: "This is not a client account. Use the Admin or Employee tab.", values };
+  if (portal !== "client" && isClient) return { error: "This is a client account. Use the Client tab.", values };
+  if (portal === "employee" && !user.employee) return { error: "No employee profile is linked to this account. Use the Admin tab.", values };
+  if (portal === "admin" && user.role === "EMPLOYEE") return { error: "This is an employee account. Use the Employee tab.", values };
+  if (isClient && user.client?.status !== "ACTIVE") return { error: "Portal access for your company is currently disabled.", values };
   await startSession(user);
   await audit(user.organizationId, user.id, "LOGIN", "User", user.id, portal);
   if (user.mustChangePassword) redirect("/change-password");
@@ -76,7 +79,7 @@ export async function signupAction(_: FormState, formData: FormData): Promise<Fo
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fieldErrors.email = "Enter a valid email";
   const pwErr = validatePassword(password);
   if (pwErr) fieldErrors.password = pwErr;
-  if (Object.keys(fieldErrors).length) return { fieldErrors };
+  if (Object.keys(fieldErrors).length) return { fieldErrors, values: { orgName: orgName ?? "", name: name ?? "", email } };
 
   let slug = slugify(orgName!);
   for (let i = 2; await db.organization.findUnique({ where: { slug } }); i++) slug = `${slugify(orgName!)}-${i}`;
@@ -112,14 +115,15 @@ export async function signupAction(_: FormState, formData: FormData): Promise<Fo
 export async function requestPasswordResetAction(_: FormState, formData: FormData): Promise<FormState> {
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const company = str(formData.get("company"))?.toLowerCase();
-  if (!email) return { error: "Enter your email address." };
+  const values = { email, company: company ?? "" };
+  if (!email) return { error: "Enter your email address.", values };
 
   const candidates = await db.user.findMany({
     where: { email, isActive: true, ...(company ? { organization: { slug: company } } : {}) },
   });
-  if (candidates.length === 0) return { error: "No account found with that email." };
+  if (candidates.length === 0) return { error: "No account found with that email.", values };
   if (candidates.length > 1) {
-    return { error: "This email belongs to more than one company. Enter your company code.", fieldErrors: { company: "Required" } };
+    return { error: "This email belongs to more than one company. Enter your company code.", fieldErrors: { company: "Required" }, values };
   }
   const user = candidates[0];
   await sendPasswordReset(user.id);
