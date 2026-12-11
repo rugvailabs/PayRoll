@@ -153,6 +153,8 @@ export default async function BillingPage({
                   <div className="mt-auto">
                     {anyGateway ? (
                       <CheckoutButton provider={billingConfig.stripe.enabled ? "STRIPE" : "RAZORPAY"} label={g.cta} variant={g.badge ? "primary" : "secondary"} />
+                    ) : billingConfig.devBypass ? (
+                      <CheckoutButton provider="DEV" label={g.cta} variant={g.badge ? "primary" : "secondary"} />
                     ) : (
                       <p className="rounded-lg bg-slate-50 px-3 py-2.5 text-center text-xs text-slate-500">Not configured on this server yet</p>
                     )}
@@ -174,12 +176,12 @@ export default async function BillingPage({
 
           {!anyGateway && billingConfig.devBypass && (
             <Card className="mb-6 border-dashed">
-              <CardBody className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <p className="font-medium text-slate-900">Development mode</p>
-                  <p className="text-sm text-slate-500">No payment gateway keys are set in <code>.env</code>. Start a trial without payment to test locally.</p>
-                </div>
-                <div className="w-56"><CheckoutButton provider="DEV" label="Start trial (dev only)" variant="secondary" /></div>
+              <CardBody>
+                <p className="font-medium text-slate-900">Payment collection isn&apos;t connected yet</p>
+                <p className="text-sm text-slate-500">
+                  No Stripe or Razorpay keys are configured on this server, so every plan above starts full access without
+                  charging a card — a placeholder until real pricing and payment are wired up.
+                </p>
               </CardBody>
             </Card>
           )}

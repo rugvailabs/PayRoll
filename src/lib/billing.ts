@@ -24,8 +24,10 @@ export const billingConfig = {
     pricePerEmployee: process.env.PRICE_PER_EMPLOYEE_INR || "",
     currency: "INR",
   },
-  /** Local development only: lets you start a trial without a gateway when no keys are set. */
-  devBypass: process.env.NODE_ENV !== "production" && process.env.BILLING_DEV_BYPASS !== "false",
+  /** Lets an org admin start a trial without a payment gateway. On by default locally; on a live
+   *  server this is opt-in only (set BILLING_DEV_BYPASS=true) — a deliberate placeholder for the
+   *  period before real Stripe/Razorpay pricing is wired up, meant to be turned off once it is. */
+  devBypass: process.env.NODE_ENV !== "production" ? process.env.BILLING_DEV_BYPASS !== "false" : process.env.BILLING_DEV_BYPASS === "true",
 };
 
 export type Provider = "STRIPE" | "RAZORPAY";
