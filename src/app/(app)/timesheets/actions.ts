@@ -151,6 +151,34 @@ export async function saveTimesheetAction(_: TsState, fd: FormData): Promise<TsS
       }
     }
   }
+  // An approver editing (and possibly approving) someone else's timesheet from this inline editor —
+  // as opposed to the plain Approve/Reject buttons on the review page, which already notify — used to
+  // leave the employee with no idea their hours or status had changed.
+  if (!isOwner && intent !== "save" && ts.employee.userId) {
+    const approvedNow = intent === "approve";
+    const title = approvedNow ? "Timesheet approved" : "Your timesheet was updated";
+    const body = `${ts.placement.client.name} · ${period} · ${formatMinutes(totalMinutes)} hrs${approvedNow ? "" : ` · updated by ${user.name}`}`;
+    await notifyUsers(user.organizationId, [ts.employee.userId], {
+      type: approvedNow ? "TIMESHEET_APPROVED" : "TIMESHEET_UPDATED",
+      title,
+      body,
+      link: `/my/timesheets/${id}`,
+    });
+    await sendEmail({
+      organizationId: user.organizationId,
+      to: ts.employee.email,
+      subject: `${title}: ${period}`,
+      type: approvedNow ? "TIMESHEET_APPROVED" : "TIMESHEET_UPDATED",
+      relatedId: id,
+      html: emailLayout(
+        user.organization.name,
+        title,
+        `<p>Hello ${esc(ts.employee.firstName)},</p>
+         <p>${esc(user.name)} ${approvedNow ? "approved" : "updated"} your timesheet for <b>${esc(ts.placement.client.name)}</b> (${esc(period)}), now totaling <b>${formatMinutes(totalMinutes)} hours</b>.</p>`,
+        { label: "View timesheet", url: `${process.env.APP_URL}/my/timesheets/${id}` },
+      ),
+    });
+  }
   await audit(user.organizationId, user.id, intent.toUpperCase(), "Timesheet", id);
   revalidatePath("/timesheets");
   revalidatePath("/my/timesheets");
