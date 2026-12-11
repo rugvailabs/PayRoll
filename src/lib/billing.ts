@@ -41,6 +41,7 @@ type OrgBilling = {
   trialEndsAt: Date | null;
   currentPeriodEnd: Date | null;
   pastDueSince: Date | null;
+  billingProvider: string | null;
 };
 
 export type Access =
@@ -53,9 +54,12 @@ export function accessFor(org: OrgBilling, now = new Date()): Access {
   if (s === "ACTIVE") return { state: "ok" };
   if (s === "TRIALING") {
     const days = org.trialEndsAt ? Math.ceil((org.trialEndsAt.getTime() - now.getTime()) / 86400000) : null;
+    // A DEV-bypass trial never set billingProvider (see `announce`'s `u.provider !== "DEV"` guard),
+    // so no card is actually on file — claiming one will be charged here would be false too.
+    const chargeNote = org.billingProvider ? "Your card will be charged automatically." : "Connect a payment method from the Billing page to keep access.";
     return {
       state: "ok",
-      banner: days !== null && days <= 5 ? { tone: "info", text: `Your free trial ends in ${Math.max(days, 0)} day(s). Your card will be charged automatically.` } : undefined,
+      banner: days !== null && days <= 5 ? { tone: "info", text: `Your free trial ends in ${Math.max(days, 0)} day(s). ${chargeNote}` } : undefined,
     };
   }
   if (s === "PAST_DUE" || s === "UNPAID") {
@@ -300,12 +304,17 @@ async function applyStatus(
       ...(u.extra ?? {}),
     },
   });
-  if (u.status !== org.subscriptionStatus) await announce(organizationId, org.name, org.subscriptionStatus, u.status);
+  if (u.status !== org.subscriptionStatus) await announce(organizationId, org.name, org.subscriptionStatus, u.status, u.provider);
 }
 
-async function announce(organizationId: string, orgName: string, from: string, to: string) {
+async function announce(organizationId: string, orgName: string, from: string, to: string, provider: Provider | "DEV") {
+  // The DEV bypass never collects a card — telling the org "your card is charged automatically"
+  // would be an outright false claim, not just a formality, since no payment method exists yet.
+  const trialBody = provider === "DEV"
+    ? `You have ${TRIAL_DAYS} days of full access. No payment method is on file — connect one from the Billing page before the trial ends to keep access.`
+    : `You have ${TRIAL_DAYS} days of full access. Your card is charged automatically when the trial ends.`;
   const messages: Record<string, [string, string] | undefined> = {
-    TRIALING: ["Your free trial has started", `You have ${TRIAL_DAYS} days of full access. Your card is charged automatically when the trial ends.`],
+    TRIALING: ["Your free trial has started", trialBody],
     ACTIVE: from === "TRIALING" || from === "PAST_DUE" || from === "UNPAID" ? ["Subscription active", "Thank you! Your payment was successful."] : undefined,
     PAST_DUE: ["Subscription payment failed", `Please update your payment method within ${GRACE_DAYS} days to keep access.`],
     UNPAID: ["Subscription payment failed", `Please update your payment method within ${GRACE_DAYS} days to keep access.`],

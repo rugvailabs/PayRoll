@@ -3,7 +3,7 @@
 import { useActionState, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Download, Paperclip, Trash2, Upload } from "lucide-react";
-import { Alert, Card, CardHeader, cn, Legend } from "@/components/ui";
+import { Alert, Card, CardHeader, cn, Legend, StatPill } from "@/components/ui";
 import { SubmitButton } from "@/components/ui/client";
 import { deleteAttachmentAction, saveTimesheetAction, uploadAttachmentAction, type TsState } from "./actions";
 
@@ -12,7 +12,11 @@ type Att = { id: string; fileName: string; size: number; createdAt: string };
 
 type DayType = "WORKED" | "PAID_LEAVE" | "UNPAID_LEAVE";
 const DAY_TYPE_LABEL: Record<DayType, string> = { WORKED: "Worked", PAID_LEAVE: "Paid leave", UNPAID_LEAVE: "Unpaid leave" };
-type DayValue = { type: DayType; hours: string; ot: string };
+// `auto` marks hours the UI filled in as a convenience default (e.g. "8" when first switching into
+// a leave type), as opposed to a value the person actually typed or saved. Only an auto value gets
+// cleared on the next type switch — otherwise switching Worked -> Paid leave -> Worked back again
+// would silently leave the auto-filled 8h sitting there counted as real worked hours.
+type DayValue = { type: DayType; hours: string; ot: string; auto?: boolean };
 
 // Leave is taken in half/full days, not arbitrary hour counts — a standard day is 8 hours.
 const FULL_DAY_HOURS = "8";
@@ -95,6 +99,14 @@ export function TimesheetEditor({
       <form ref={formRef} action={action} className="xl:col-span-2">
         <input type="hidden" name="id" value={id} />
         <input type="hidden" name="intent" value={clickedIntent ?? "save"} readOnly />
+        <div className="mb-5 flex flex-wrap gap-3">
+          <StatPill label="Total" value={fmt(totals.total)} tone="purple" />
+          <StatPill label="Billable" value={fmt(totals.reg + totals.ot)} tone="green" />
+          <StatPill label="Regular" value={fmt(totals.reg)} tone="amber" />
+          <StatPill label="Overtime" value={fmt(totals.ot)} tone="blue" />
+          <StatPill label="Paid leave" value={fmt(totals.leave)} tone="slate" />
+          <StatPill label="Unpaid leave" value={fmt(totals.unpaidLeave)} tone="red" />
+        </div>
         <div className="mb-3">
           <Legend
             items={[
@@ -146,10 +158,18 @@ export function TimesheetEditor({
                           disabled={disabled || (d.weekend && typeOptions.length < 2)}
                           onChange={(e) => {
                             const type = e.target.value as DayType;
-                            // Switching into a leave type for the first time needs a starting duration —
-                            // default to a full day rather than leaving Hours at 0.
-                            const needsDefault = type !== "WORKED" && toMinutes(v.hours) === 0;
-                            setDay({ type, ...(needsDefault ? { hours: FULL_DAY_HOURS } : {}) });
+                            if (type !== "WORKED") {
+                              // Switching into a leave type for the first time needs a starting
+                              // duration — default to a full day rather than leaving Hours at 0.
+                              // Replace an existing auto-filled value too, not just a blank one.
+                              const needsDefault = v.auto || toMinutes(v.hours) === 0;
+                              setDay({ type, ...(needsDefault ? { hours: FULL_DAY_HOURS, auto: true } : { auto: false }) });
+                            } else {
+                              // Switching back to Worked: an auto-filled leave default was never
+                              // really hours worked — clear it instead of silently counting it as
+                              // regular time. A value the person actually typed is left alone.
+                              setDay({ type, ...(v.auto ? { hours: "", auto: false } : {}) });
+                            }
                           }}
                           className="control w-full text-sm"
                         >
@@ -169,7 +189,7 @@ export function TimesheetEditor({
                             value={v.hours}
                             disabled={disabled}
                             inputMode="decimal"
-                            onChange={(e) => setDay({ hours: e.target.value })}
+                            onChange={(e) => setDay({ hours: e.target.value, auto: false })}
                             className="control w-24 text-right tabular-nums"
                             placeholder="0"
                           />
@@ -177,7 +197,7 @@ export function TimesheetEditor({
                           <select
                             value={isHalfDay(v.hours) ? "HALF" : "FULL"}
                             disabled={disabled}
-                            onChange={(e) => setDay({ hours: e.target.value === "HALF" ? HALF_DAY_HOURS : FULL_DAY_HOURS })}
+                            onChange={(e) => setDay({ hours: e.target.value === "HALF" ? HALF_DAY_HOURS : FULL_DAY_HOURS, auto: false })}
                             className="control w-32 text-sm"
                           >
                             <option value="FULL">Full day</option>
@@ -262,9 +282,15 @@ export function TimesheetEditor({
                 {editable && (
                   <form action={deleteAttachmentAction}>
                     <input type="hidden" name="attachmentId" value={a.id} />
-                    <button className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label="Remove file">
+                    <SubmitButton
+                      variant="ghost"
+                      size="sm"
+                      className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                      aria-label="Remove file"
+                      confirm={`Remove "${a.fileName}"?`}
+                    >
                       <Trash2 size={14} />
-                    </button>
+                    </SubmitButton>
                   </form>
                 )}
               </li>

@@ -5,9 +5,10 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
 import { resetToTempPassword, sendInvite } from "@/lib/accounts";
-import { audit } from "@/lib/notify";
+import { audit, notifyUsers } from "@/lib/notify";
+import { emailLayout, esc, sendEmail } from "@/lib/email";
 import { syncSeats } from "@/lib/billing";
-import { parseDate, parseMoney, str } from "@/lib/format";
+import { formatDate, parseDate, parseMoney, str } from "@/lib/format";
 
 // Same sanity ceiling used on the Placements form — catches a fat-fingered extra digit before it
 // becomes a permanent line item on an invoice.
@@ -25,6 +26,19 @@ export type EmployeeFormState =
   | undefined;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const CHANGE_LABELS: Record<string, string> = {
+  firstName: "First name", middleName: "Middle name", lastName: "Last name", shortName: "Short name",
+  email: "Email", alternateEmail: "Alternate email", phone: "Phone",
+  dateOfBirth: "Date of birth", gender: "Gender", ssnLast4: "SSN", ethnicity: "Ethnicity",
+  maritalStatus: "Marital status", veteranStatus: "Veteran status",
+  addressLine: "Street address", city: "City", state: "State", zip: "ZIP",
+  jobTitleId: "Job title", departmentId: "Department", employmentType: "Employment type",
+  classification: "Classification", profileType: "Profile type", workAuthorization: "Work authorization",
+  category: "Category", reportingManagerId: "Reporting manager", dateOfJoining: "Date of joining",
+  payrollId: "Payroll ID", workerId: "Worker ID", payType: "Pay type", defaultPayRate: "Default pay rate",
+  bankName: "Bank name", bankAccountLast4: "Bank account", bankRouting: "Routing number", status: "Employee status",
+};
 
 /** React resets uncontrolled form fields to their defaultValue after an action runs; echo back what was
  * submitted so a validation error doesn't wipe out everything the user typed. */
@@ -235,6 +249,15 @@ export async function updateEmployeeAction(_: EmployeeFormState, fd: FormData): 
     return { error: "Invalid selection. Please reload the page and try again.", values: formValues(fd) };
   if (Object.keys(fe).length) return { fieldErrors: fe, error: "Please fix the highlighted fields.", values: formValues(fd) };
 
+  const changed: string[] = [];
+  for (const k of Object.keys(data) as (keyof typeof data)[]) {
+    const before = (existing as unknown as Record<string, unknown>)[k];
+    const normBefore = before instanceof Date ? before.toISOString().slice(0, 10) : (before ?? "");
+    const after = data[k];
+    const normAfter = after instanceof Date ? after.toISOString().slice(0, 10) : (after ?? "");
+    if (String(normBefore) !== String(normAfter)) changed.push(CHANGE_LABELS[k] ?? k);
+  }
+
   await db.$transaction(async (tx) => {
     await tx.employee.update({
       where: { id },
@@ -267,6 +290,32 @@ export async function updateEmployeeAction(_: EmployeeFormState, fd: FormData): 
   });
   await audit(oid, admin.id, "UPDATE", "Employee", id);
   if (existing.status !== data.status) await syncSeats(oid);
+
+  // Tell the employee their own profile changed — values are never echoed, only which fields did.
+  if (changed.length && existing.userId) {
+    const period = formatDate(new Date());
+    await notifyUsers(oid, [existing.userId], {
+      type: "PROFILE_UPDATED_BY_ADMIN",
+      title: "Your profile was updated",
+      body: `${admin.name} changed: ${changed.join(", ")}.`,
+      link: "/my/profile",
+    });
+    await sendEmail({
+      organizationId: oid,
+      to: data.email,
+      subject: "Your profile was updated",
+      type: "PROFILE_UPDATED_BY_ADMIN",
+      relatedId: id,
+      html: emailLayout(
+        admin.organization.name,
+        "Your profile was updated",
+        `<p>Hello ${esc(data.firstName)},</p>
+         <p>${esc(admin.name)} updated your profile on ${esc(period)}. Changed: <b>${esc(changed.join(", "))}</b>.</p>
+         <p>If anything looks wrong, use "Request a correction" on your profile page.</p>`,
+        { label: "View your profile", url: `${process.env.APP_URL}/my/profile` },
+      ),
+    });
+  }
   revalidatePath(`/employees/${id}`);
   redirect(`/employees/${id}?updated=1`);
 }

@@ -52,6 +52,13 @@ export async function savePlacementAction(_: PlacementFormState, fd: FormData): 
   const freq = str(fd.get("timesheetFrequency")) ?? "MONTHLY";
   if (!["WEEKLY", "BIWEEKLY", "SEMIMONTHLY", "MONTHLY"].includes(freq)) fe.timesheetFrequency = "Invalid";
 
+  if (!existing && employee && client && startDate) {
+    const dupe = await db.placement.findFirst({
+      where: { organizationId: oid, employeeId: employee.id, clientId: client.id, startDate, status: "ACTIVE" },
+    });
+    if (dupe) fe.clientId = "This employee already has an active placement at this client starting on this date.";
+  }
+
   if (Object.keys(fe).length) return { fieldErrors: fe, error: "Please fix the highlighted fields." };
 
   const data = {

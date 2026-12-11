@@ -1,5 +1,5 @@
-import { Badge, Card, CardBody, DescList, StatPill } from "@/components/ui";
-import { dateToInput, eachDay, formatDate, formatDateTime, formatMinutes, frequencyLabel, fullName, minutesToInput } from "@/lib/format";
+import { Badge, Card, CardBody, DescList } from "@/components/ui";
+import { dateToInput, eachDay, formatDate, formatDateTime, frequencyLabel, fullName, minutesToInput } from "@/lib/format";
 import { inPlacement } from "@/lib/timesheets";
 import type { Attachment, Client, Employee, Placement, Timesheet, TimesheetEntry } from "@prisma/client";
 
@@ -57,14 +57,8 @@ export function TimesheetSummary({ ts }: { ts: FullTimesheet }) {
             { label: "Project", value: ts.placement.projectName },
           ]}
         />
-        <div className="mt-5 flex flex-wrap gap-3 border-t border-slate-100 pt-5">
-          <StatPill label="Total" value={formatMinutes(ts.totalMinutes)} tone="purple" />
-          <StatPill label="Billable" value={formatMinutes(ts.billableMinutes)} tone="green" />
-          <StatPill label="Regular" value={formatMinutes(ts.regularMinutes)} tone="amber" />
-          <StatPill label="Overtime" value={formatMinutes(ts.overtimeMinutes)} tone="blue" />
-          <StatPill label="Paid leave" value={formatMinutes(ts.leaveMinutes)} tone="slate" />
-          <StatPill label="Unpaid leave" value={formatMinutes(ts.unpaidLeaveMinutes)} tone="red" />
-        </div>
+        {/* The live, as-you-type totals live in TimesheetEditor below — this snapshot would only
+            ever reflect the last save, which reads as "totals don't update" while editing. */}
       </CardBody>
     </Card>
   );

@@ -15,7 +15,9 @@ export function RequestCorrection() {
   return (
     <form action={action} className="space-y-3">
       <p className="text-sm text-slate-500">
-        Pay rate, bank details, employee ID, and status can only be changed by your admin. Describe what&apos;s wrong and they&apos;ll be notified.
+        Pay rate, bank details, employee ID, status, and anything under Employment (job title, department,
+        employment type, classification, reporting manager, payroll/worker ID) can only be changed by your
+        admin. Describe what&apos;s wrong and they&apos;ll be notified.
       </p>
       {state?.error && <Alert tone="error">{state.error}</Alert>}
       <TextAreaField

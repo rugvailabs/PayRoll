@@ -12,6 +12,16 @@ export function parseMoney(input: FormDataEntryValue | null | undefined): number
   return Math.round(parseFloat(s) * 100);
 }
 
+/** Like parseMoney, but allows a leading minus sign — only for fields that are genuinely allowed to
+ *  be negative (e.g. an invoice's manual line item doubling as a discount). Rates and payment amounts
+ *  should keep using parseMoney, which rejects negative input. */
+export function parseSignedMoney(input: FormDataEntryValue | null | undefined): number {
+  const s = String(input ?? "").replace(/[$,\s]/g, "");
+  if (s === "") return 0;
+  if (!/^-?\d+(\.\d{0,2})?$/.test(s)) return NaN;
+  return Math.round(parseFloat(s) * 100);
+}
+
 export function centsToInput(cents: number | null | undefined) {
   return ((cents ?? 0) / 100).toFixed(2);
 }

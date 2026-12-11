@@ -69,7 +69,9 @@ export function PlacementForm({
         </FormSection>
         <div className="sticky bottom-0 z-10 flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-white/90 px-6 py-4 backdrop-blur">
           <LinkButton href={returnTo ?? "/placements"} variant="secondary">Cancel</LinkButton>
-          <SubmitButton>{d("id") ? "Save placement" : "Create placement"}</SubmitButton>
+          <SubmitButton confirm={margin < 0 ? `Pay rate is higher than bill rate — this placement loses $${Math.abs(margin).toFixed(2)}/hour. Save anyway?` : undefined}>
+            {d("id") ? "Save placement" : "Create placement"}
+          </SubmitButton>
         </div>
       </Card>
     </form>

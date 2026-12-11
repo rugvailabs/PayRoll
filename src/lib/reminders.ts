@@ -174,7 +174,7 @@ export async function runTimesheetReminders(organizationId: string) {
 
 export async function runAllReminders() {
   const orgs = await db.organization.findMany({
-    select: { id: true, name: true, subscriptionStatus: true, trialEndsAt: true, currentPeriodEnd: true, pastDueSince: true },
+    select: { id: true, name: true, subscriptionStatus: true, trialEndsAt: true, currentPeriodEnd: true, pastDueSince: true, billingProvider: true },
   });
   const results = [];
   for (const o of orgs) {

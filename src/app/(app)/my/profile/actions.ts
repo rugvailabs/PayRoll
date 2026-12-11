@@ -44,8 +44,6 @@ export async function updateMyProfileAction(_: ProfileFormState, fd: FormData): 
   if (alt && !EMAIL_RE.test(alt)) fe.alternateEmail = "Enter a valid email";
   const ssn = str(fd.get("ssnLast4"));
   if (ssn && !/^\d{4}$/.test(ssn)) fe.ssnLast4 = "Enter the last 4 digits";
-  const reportingManagerId = str(fd.get("reportingManagerId"));
-  if (reportingManagerId === id) fe.reportingManagerId = "You cannot report to yourself";
 
   if (email !== existing.email && (await db.employee.findFirst({ where: { organizationId: oid, email, NOT: { id } } })))
     fe.email = "Another employee already uses this email";
@@ -53,6 +51,9 @@ export async function updateMyProfileAction(_: ProfileFormState, fd: FormData): 
       (await db.user.findFirst({ where: { organizationId: oid, email, NOT: { id: existing.userId } } })))
     fe.email = "A login with this email already exists";
 
+  // Employment/classification/payroll fields affect billing, payroll and approval routing, so they
+  // are never accepted from this form no matter what the client submits — only an admin can change
+  // them (src/app/(app)/employees/[id]/edit); the employee's only path is "Request a correction".
   const data = {
     firstName: firstName ?? "",
     middleName: str(fd.get("middleName")),
@@ -67,30 +68,24 @@ export async function updateMyProfileAction(_: ProfileFormState, fd: FormData): 
     ethnicity: str(fd.get("ethnicity")),
     maritalStatus: str(fd.get("maritalStatus")),
     veteranStatus: str(fd.get("veteranStatus")),
-    jobTitleId: str(fd.get("jobTitleId")),
-    departmentId: str(fd.get("departmentId")),
-    employmentType: str(fd.get("employmentType")) ?? existing.employmentType,
-    reportingManagerId,
-    dateOfJoining: parseDate(fd.get("dateOfJoining")),
-    workAuthorization: str(fd.get("workAuthorization")),
-    category: str(fd.get("category")),
-    classification: str(fd.get("classification")) ?? existing.classification,
-    profileType: str(fd.get("profileType")) ?? existing.profileType,
+    jobTitleId: existing.jobTitleId,
+    departmentId: existing.departmentId,
+    employmentType: existing.employmentType,
+    reportingManagerId: existing.reportingManagerId,
+    dateOfJoining: existing.dateOfJoining,
+    workAuthorization: existing.workAuthorization,
+    category: existing.category,
+    classification: existing.classification,
+    profileType: existing.profileType,
     addressLine: str(fd.get("addressLine")),
     city: str(fd.get("city")),
     state: str(fd.get("state")),
     zip: str(fd.get("zip")),
-    payrollId: str(fd.get("payrollId")),
-    workerId: str(fd.get("workerId")),
+    payrollId: existing.payrollId,
+    workerId: existing.workerId,
   };
 
-  const [jt, dept, mgr] = await Promise.all([
-    data.jobTitleId ? db.jobTitle.findFirst({ where: { id: data.jobTitleId, organizationId: oid } }) : true,
-    data.departmentId ? db.department.findFirst({ where: { id: data.departmentId, organizationId: oid } }) : true,
-    data.reportingManagerId ? db.employee.findFirst({ where: { id: data.reportingManagerId, organizationId: oid } }) : true,
-  ]);
   const values = Object.fromEntries([...fd.entries()].filter(([, v]) => typeof v === "string")) as Record<string, string>;
-  if (!(jt && dept && mgr)) return { error: "Invalid selection. Please reload the page and try again.", values };
   if (Object.keys(fe).length) return { fieldErrors: fe, error: "Please fix the highlighted fields.", values };
 
   const changed: string[] = [];

@@ -110,7 +110,12 @@ export async function saveTimesheetAction(_: TsState, fd: FormData): Promise<TsS
         billableMinutes,
         employeeNote: note,
         status: newStatus,
-        ...(intent !== "save" ? { submittedAt: now, sentBackAt: null } : {}),
+        // A real submission always moves the Submitted timestamp forward. Approving must not
+        // silently overwrite when the employee originally submitted it — unless there was never a
+        // submission to begin with (an admin-authored timesheet approved without ever being
+        // submitted), in which case it still needs some timestamp rather than staying blank.
+        ...(intent === "submit" ? { submittedAt: now } : intent === "approve" && !ts.submittedAt ? { submittedAt: now } : {}),
+        ...(intent !== "save" ? { sentBackAt: null } : {}),
         ...(intent === "approve" ? { reviewedAt: now, reviewedById: user.id, reviewedByName: user.name, reviewNote: null } : {}),
       },
     }),
@@ -119,12 +124,38 @@ export async function saveTimesheetAction(_: TsState, fd: FormData): Promise<TsS
   const who = fullName(ts.employee);
   const period = `${formatDate(ts.periodStart)} – ${formatDate(ts.periodEnd)}`;
   if (intent === "submit") {
-    await notifyRoles(user.organizationId, ["ADMIN", "MANAGER"], {
+    // A resubmission (after the approver rejected it) reads very differently from a first-time
+    // submission — call it out so it doesn't look like a brand-new, unreviewed sheet. The Reject
+    // button (reviewTimesheetAction) sets status to REJECTED directly; sentBackAt is a separate,
+    // unrelated mechanism for nudging an employee to finish a still-unsubmitted DRAFT.
+    const isResubmission = ts.status === "REJECTED";
+    const verb = isResubmission ? "resubmitted" : "submitted";
+    const approverStaff = await db.user.findMany({
+      where: { organizationId: user.organizationId, role: { in: ["ADMIN", "MANAGER"] }, isActive: true },
+      select: { id: true, name: true, email: true },
+    });
+    await notifyUsers(user.organizationId, approverStaff.map((a) => a.id), {
       type: "TIMESHEET_SUBMITTED",
-      title: `Timesheet submitted: ${who}`,
+      title: `Timesheet ${verb}: ${who}`,
       body: `${ts.placement.client.name} · ${period} · ${formatMinutes(totalMinutes)} hrs`,
       link: `/timesheets/${id}`,
     });
+    for (const staff of approverStaff) {
+      await sendEmail({
+        organizationId: user.organizationId,
+        to: staff.email,
+        subject: `Timesheet ${verb}: ${who} (${period})`,
+        type: "TIMESHEET_SUBMITTED",
+        relatedId: id,
+        html: emailLayout(
+          user.organization.name,
+          `Timesheet ${verb}`,
+          `<p>Hello ${esc(staff.name)},</p>
+           <p><b>${esc(who)}</b> ${verb} a timesheet for <b>${esc(ts.placement.client.name)}</b>, <b>${esc(period)}</b>, totaling <b>${formatMinutes(totalMinutes)} hours</b>.${isResubmission ? " This was previously sent back for changes." : ""}</p>`,
+          { label: "Review timesheet", url: `${process.env.APP_URL}/timesheets/${id}` },
+        ),
+      });
+    }
     if (ts.placement.client.portalApproval) {
       const approvers = await notifyClientUsers(user.organizationId, ts.placement.clientId, {
         type: "TIMESHEET_SUBMITTED",
@@ -334,14 +365,28 @@ export async function bulkApproveAction(fd: FormData) {
   // timesheet.updateMany, already happened above) — no reason to wait on them one at a time.
   await Promise.all(
     sheets.map(async (s) => {
+      const period = `${formatDate(s.periodStart)} – ${formatDate(s.periodEnd)}`;
       if (s.employee.userId) {
         await notifyUsers(user.organizationId, [s.employee.userId], {
           type: "TIMESHEET_APPROVED",
           title: "Timesheet approved",
-          body: `${s.placement.client.name} · ${formatDate(s.periodStart)} – ${formatDate(s.periodEnd)}`,
+          body: `${s.placement.client.name} · ${period}`,
           link: `/my/timesheets/${s.id}`,
         });
       }
+      await sendEmail({
+        organizationId: user.organizationId,
+        to: s.employee.email,
+        subject: `Timesheet approved: ${period}`,
+        type: "TIMESHEET_APPROVED",
+        relatedId: s.id,
+        html: emailLayout(
+          user.organization.name,
+          "Timesheet approved",
+          `<p>Hello ${esc(s.employee.firstName)},</p>
+           <p>Your timesheet for <b>${esc(s.placement.client.name)}</b> (${esc(period)}, ${formatMinutes(s.totalMinutes)} hours) was <b>approved</b>.</p>`,
+        ),
+      });
       await audit(user.organizationId, user.id, "APPROVE", "Timesheet", s.id, "bulk");
     }),
   );

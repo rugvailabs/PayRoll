@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
 import { audit } from "@/lib/notify";
-import { addDays, formatDate, formatMoney, parseDate, parseMoney, str } from "@/lib/format";
+import { addDays, formatDate, formatMoney, parseDate, parseMoney, parseSignedMoney, str } from "@/lib/format";
 import { emailInvoice, linesFromTimesheets } from "@/lib/invoicing";
 import { recordPayment, sendPaymentReceipt } from "@/lib/payments";
 import { balanceOf } from "@/lib/finance";
@@ -35,7 +35,7 @@ export async function createInvoiceAction(_: InvState, fd: FormData): Promise<In
 
   // Optional manual line (e.g. expenses, adjustments, fixed fees).
   const extraDesc = str(fd.get("extraDescription"));
-  const extraAmount = parseMoney(fd.get("extraAmount"));
+  const extraAmount = parseSignedMoney(fd.get("extraAmount"));
   if (extraDesc || fd.get("extraAmount")) {
     if (!extraDesc) return { fieldErrors: { extraDescription: "Description required" } };
     if (isNaN(extraAmount) || extraAmount === 0) return { fieldErrors: { extraAmount: "Enter an amount" } };

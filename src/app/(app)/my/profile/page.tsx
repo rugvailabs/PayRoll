@@ -106,7 +106,7 @@ export default async function MyProfilePage() {
           </Card>
 
           <Card>
-            <CardHeader title="Pay, bank or status wrong?" subtitle="Request a correction from your admin" />
+            <CardHeader title="Something admin-only wrong?" subtitle="Request a correction from your admin" />
             <CardBody>
               <RequestCorrection />
             </CardBody>

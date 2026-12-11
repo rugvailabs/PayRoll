@@ -1,9 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState } from "react";
-import { Alert, Field, FormSection, LinkButton, SelectField, TextField, Card } from "@/components/ui";
+import { Alert, DescList, FormSection, LinkButton, SelectField, TextField, Card } from "@/components/ui";
 import { SubmitButton } from "@/components/ui/client";
-import { CATEGORIES, ETHNICITIES, GENDERS, MARITAL, EMPLOYMENT_TYPES, US_STATES, VETERAN, WORK_AUTH } from "@/lib/options";
+import { CATEGORIES, ETHNICITIES, GENDERS, MARITAL, US_STATES, VETERAN, employmentTypeLabel, workAuthLabel } from "@/lib/options";
 import { updateMyProfileAction, type ProfileFormState } from "../actions";
 
 type Opt = { value: string; label: string };
@@ -67,36 +68,27 @@ export function MyProfileEditForm({
           <TextField label="ZIP" name="zip" defaultValue={d("zip")} />
         </FormSection>
 
-        <FormSection title="Employment" description="Job, reporting and classification.">
-          <SelectField label="Job title" name="jobTitleId" options={jobTitles} defaultValue={d("jobTitleId")} />
-          <SelectField label="Department" name="departmentId" options={departments} defaultValue={d("departmentId")} />
-          <SelectField label="Employment type" name="employmentType" options={EMPLOYMENT_TYPES} placeholder={false} defaultValue={d("employmentType")} />
-          <SelectField label="Reporting manager" name="reportingManagerId" options={managers} defaultValue={d("reportingManagerId")} error={fe.reportingManagerId} />
-          <TextField label="Date of joining" name="dateOfJoining" type="date" defaultValue={d("dateOfJoining")} />
-          <SelectField label="Work authorization" name="workAuthorization" options={WORK_AUTH} defaultValue={d("workAuthorization")} />
-          <SelectField label="Category" name="category" options={CATEGORIES} defaultValue={d("category")} />
-          <Field label="Classification">
-            <div className="flex h-9 items-center gap-4 text-sm">
-              {[["BILLABLE", "Billable"], ["NON_BILLABLE", "Non-billable"]].map(([v, l]) => (
-                <label key={v} className="flex items-center gap-1.5">
-                  <input type="radio" name="classification" value={v} defaultChecked={d("classification") === v} className="accent-brand-600" />
-                  {l}
-                </label>
-              ))}
-            </div>
-          </Field>
-          <Field label="Profile type">
-            <div className="flex h-9 items-center gap-4 text-sm">
-              {[["WORKER", "Worker"], ["BACK_OFFICE", "Back-office staff"]].map(([v, l]) => (
-                <label key={v} className="flex items-center gap-1.5">
-                  <input type="radio" name="profileType" value={v} defaultChecked={d("profileType") === v} className="accent-brand-600" />
-                  {l}
-                </label>
-              ))}
-            </div>
-          </Field>
-          <TextField label="Payroll ID" name="payrollId" defaultValue={d("payrollId")} />
-          <TextField label="Worker ID" name="workerId" defaultValue={d("workerId")} />
+        <FormSection title="Employment" description="Set by your admin — request a correction if anything here is wrong.">
+          <div className="sm:col-span-2">
+            <DescList
+              items={[
+                { label: "Job title", value: jobTitles.find((o) => o.value === d("jobTitleId"))?.label },
+                { label: "Department", value: departments.find((o) => o.value === d("departmentId"))?.label },
+                { label: "Employment type", value: employmentTypeLabel(d("employmentType")) },
+                { label: "Reporting manager", value: managers.find((o) => o.value === d("reportingManagerId"))?.label },
+                { label: "Date of joining", value: d("dateOfJoining") },
+                { label: "Work authorization", value: workAuthLabel(d("workAuthorization")) },
+                { label: "Category", value: CATEGORIES.find((o) => o.value === d("category"))?.label },
+                { label: "Classification", value: d("classification") === "BILLABLE" ? "Billable" : "Non-billable" },
+                { label: "Profile type", value: d("profileType") === "BACK_OFFICE" ? "Back-office staff" : "Worker" },
+                { label: "Payroll ID", value: d("payrollId") },
+                { label: "Worker ID", value: d("workerId") },
+              ]}
+            />
+            <p className="mt-4 text-sm text-slate-500">
+              Need one of these changed? <Link href="/my/profile" className="font-medium text-brand-600 hover:underline">Request a correction</Link> from your admin.
+            </p>
+          </div>
         </FormSection>
 
         <div className="sticky bottom-0 z-10 flex justify-end gap-2 rounded-b-xl border-t border-slate-200 bg-white/90 px-6 py-4 backdrop-blur">
