@@ -42,7 +42,6 @@ export default async function BillingPage({
   const seats = await activeSeatCount(org.id);
   const started = ["TRIALING", "ACTIVE", "PAST_DUE", "UNPAID", "COMPLIMENTARY"].includes(org.subscriptionStatus) ||
     (org.subscriptionStatus === "CANCELED" && access.state === "ok");
-  const indian = /india/i.test(org.country);
   const anyGateway = billingConfig.stripe.enabled || billingConfig.razorpay.enabled;
 
   return (
@@ -109,42 +108,68 @@ export default async function BillingPage({
         </div>
       ) : (
         <>
-          <div className="mb-6 grid gap-5 md:grid-cols-2">
+          <div className="mb-4 grid gap-5 md:grid-cols-2 lg:grid-cols-4">
             {[
-              { provider: "RAZORPAY", title: "Pay in INR", sub: "Razorpay · UPI, cards, net banking", price: billingConfig.razorpay.pricePerEmployee ? `₹${billingConfig.razorpay.pricePerEmployee}` : null, enabled: billingConfig.razorpay.enabled, recommended: indian },
-              { provider: "STRIPE", title: "Pay in USD", sub: "Stripe · cards & ACH", price: billingConfig.stripe.pricePerEmployee ? `$${billingConfig.stripe.pricePerEmployee}` : null, enabled: billingConfig.stripe.enabled, recommended: !indian },
-            ]
-              .sort((a, b) => Number(b.recommended) - Number(a.recommended))
-              .map((g) => (
-                <Card key={g.provider} className={g.recommended ? "ring-2 ring-brand-500/40" : ""}>
-                  <CardBody className="flex h-full flex-col">
-                    <div className="mb-4 flex items-start justify-between">
-                      <div>
-                        <p className="text-lg font-semibold text-slate-900">{g.title}</p>
-                        <p className="text-xs text-slate-500">{g.sub}</p>
-                      </div>
-                      {g.recommended && <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700">Recommended</span>}
+              {
+                key: "TRIAL", title: "Free trial", sub: `${TRIAL_DAYS} days, full access`, price: "$0", per: "no card charged yet",
+                features: ["Everything unlocked", "Unlimited clients, timesheets & invoices", "Cancel anytime before it ends"],
+                cta: `Start ${TRIAL_DAYS}-day free trial`, badge: null,
+              },
+              {
+                key: "3MO", title: "3 months", sub: "Short-term commitment", price: "$14", per: "/ active employee / month",
+                features: ["Everything in the trial", "Payroll, payment aging & alerts", "Employee and client portals"],
+                cta: "Start with 3 months", badge: null,
+              },
+              {
+                key: "6MO", title: "6 months", sub: "Save ~15% vs. 3 months", price: "$12", per: "/ active employee / month",
+                features: ["Everything in 3 months", "Priority email support", "Locked-in rate for 6 months"],
+                cta: "Start with 6 months", badge: "Popular",
+              },
+              {
+                key: "12MO", title: "12 months", sub: "Save ~35% vs. 3 months", price: "$9", per: "/ active employee / month",
+                features: ["Everything in 6 months", "Locked-in rate for 12 months", "Annual billing, one invoice"],
+                cta: "Start with 12 months", badge: "Best value",
+              },
+            ].map((g) => (
+              <Card key={g.key} className={g.badge ? "ring-2 ring-brand-500/40" : ""}>
+                <CardBody className="flex h-full flex-col">
+                  <div className="mb-4 flex items-start justify-between">
+                    <div>
+                      <p className="text-lg font-semibold text-slate-900">{g.title}</p>
+                      <p className="text-xs text-slate-500">{g.sub}</p>
                     </div>
-                    <p className="mb-1">
-                      <span className="text-3xl font-semibold tracking-tight text-slate-900">{g.price ?? "—"}</span>
-                      <span className="text-sm text-slate-500"> / active employee / month</span>
-                    </p>
-                    <p className="mb-5 text-xs text-slate-500">You have {seats} active employee(s) today · {TRIAL_DAYS}-day free trial</p>
-                    <ul className="mb-6 space-y-2 text-sm text-slate-600">
-                      {["Unlimited clients, timesheets & invoices", "Payroll, payment aging & alerts", "Employee and client portals"].map((t) => (
-                        <li key={t} className="flex items-center gap-2"><CheckCircle2 size={15} className="text-emerald-500" /> {t}</li>
-                      ))}
-                    </ul>
-                    <div className="mt-auto">
-                      {g.enabled ? (
-                        <CheckoutButton provider={g.provider} label={`Start ${TRIAL_DAYS}-day free trial`} variant={g.recommended ? "primary" : "secondary"} />
-                      ) : (
-                        <p className="rounded-lg bg-slate-50 px-3 py-2.5 text-center text-xs text-slate-500">Not configured on this server yet</p>
-                      )}
-                    </div>
-                  </CardBody>
-                </Card>
-              ))}
+                    {g.badge && <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700">{g.badge}</span>}
+                  </div>
+                  <p className="mb-1">
+                    <span className="text-3xl font-semibold tracking-tight text-slate-900">{g.price}</span>
+                    <span className="block text-xs text-slate-500 sm:inline sm:text-sm"> {g.per}</span>
+                  </p>
+                  <p className="mb-5 text-xs text-slate-500">You have {seats} active employee(s) today</p>
+                  <ul className="mb-6 space-y-2 text-sm text-slate-600">
+                    {g.features.map((t) => (
+                      <li key={t} className="flex items-center gap-2"><CheckCircle2 size={15} className="text-emerald-500" /> {t}</li>
+                    ))}
+                  </ul>
+                  <div className="mt-auto">
+                    {anyGateway ? (
+                      <CheckoutButton provider={billingConfig.stripe.enabled ? "STRIPE" : "RAZORPAY"} label={g.cta} variant={g.badge ? "primary" : "secondary"} />
+                    ) : (
+                      <p className="rounded-lg bg-slate-50 px-3 py-2.5 text-center text-xs text-slate-500">Not configured on this server yet</p>
+                    )}
+                  </div>
+                </CardBody>
+              </Card>
+            ))}
+          </div>
+          <div className="mb-6">
+            <p className="text-xs text-slate-500">
+              All plans start with the same {TRIAL_DAYS}-day free trial and are billed per active employee, monthly, afterward —
+              multi-month pricing above shows the effective discounted rate when you stay subscribed for that long; exact terms
+              are confirmed at checkout.
+            </p>
+            {billingConfig.razorpay.enabled && billingConfig.stripe.enabled && (
+              <div className="mt-3 w-48"><CheckoutButton provider="RAZORPAY" label="Pay in INR via Razorpay" variant="secondary" /></div>
+            )}
           </div>
 
           {!anyGateway && billingConfig.devBypass && (
