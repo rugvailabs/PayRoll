@@ -43,7 +43,23 @@ export function InvoiceActions({ id, status, onHold, canVoid, dueDate }: { id: s
   );
 }
 
-type Row = { amount: string; reason: string };
+type Row = { amount: string; reason: string; amountError?: string; reasonError?: string };
+
+/** Validates {amount, reason} rows in place, mirroring the server's own rule (parseAdjustments in
+ *  actions.ts): a fully blank row is ignored, but a row with either field filled needs both. */
+function validateRows(rows: Row[], kind: string): { rows: Row[]; ok: boolean } {
+  let ok = true;
+  const next = rows.map((row) => {
+    const amountEmpty = !row.amount.trim();
+    const reasonEmpty = !row.reason.trim();
+    if (amountEmpty && reasonEmpty) return { ...row, amountError: undefined, reasonError: undefined };
+    const amountError = amountEmpty ? `Enter the ${kind} amount.` : undefined;
+    const reasonError = reasonEmpty ? `Enter a reason for the ${kind}.` : undefined;
+    if (amountError || reasonError) ok = false;
+    return { ...row, amountError, reasonError };
+  });
+  return { rows: next, ok };
+}
 
 /** Add/remove list of {amount, reason} rows, submitted as parallel `${prefix}Amount`/`${prefix}Reason`
  *  fields so the server can pair them back up with FormData.getAll(). */
@@ -57,24 +73,29 @@ function AdjustmentRows({ prefix, label, rows, setRows }: { prefix: "deduction" 
         </button>
       </div>
       {rows.map((row, i) => (
-        <div key={i} className="flex gap-2">
-          <div className="w-28 shrink-0">
-            <input
-              name={`${prefix}Amount`} value={row.amount} placeholder="Amount" inputMode="decimal" required
-              onChange={(e) => setRows((r) => r.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))}
-              className="control"
-            />
+        <div key={i}>
+          <div className="flex gap-2">
+            <div className="w-28 shrink-0">
+              <input
+                name={`${prefix}Amount`} value={row.amount} placeholder="Amount" inputMode="decimal" aria-invalid={!!row.amountError}
+                onChange={(e) => setRows((r) => r.map((x, j) => (j === i ? { ...x, amount: e.target.value, amountError: undefined } : x)))}
+                className="control"
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <input
+                name={`${prefix}Reason`} value={row.reason} placeholder="Reason" aria-invalid={!!row.reasonError}
+                onChange={(e) => setRows((r) => r.map((x, j) => (j === i ? { ...x, reason: e.target.value, reasonError: undefined } : x)))}
+                className="control"
+              />
+            </div>
+            <button type="button" onClick={() => setRows((r) => r.filter((_, j) => j !== i))} className="text-xs text-slate-400 hover:text-red-600">
+              Remove
+            </button>
           </div>
-          <div className="min-w-0 flex-1">
-            <input
-              name={`${prefix}Reason`} value={row.reason} placeholder="Reason" required
-              onChange={(e) => setRows((r) => r.map((x, j) => (j === i ? { ...x, reason: e.target.value } : x)))}
-              className="control"
-            />
-          </div>
-          <button type="button" onClick={() => setRows((r) => r.filter((_, j) => j !== i))} className="text-xs text-slate-400 hover:text-red-600">
-            Remove
-          </button>
+          {(row.amountError || row.reasonError) && (
+            <p className="mt-1 text-xs font-medium text-red-600">{row.amountError ?? row.reasonError}</p>
+          )}
         </div>
       ))}
     </div>
@@ -139,7 +160,18 @@ export function PaymentForm({ invoiceId, balance, today }: { invoiceId: string; 
           <input type="checkbox" name="sendReceipt" className="h-4 w-4 accent-brand-600" />
           Email a payment receipt to the client
         </label>
-        <SubmitButton variant="success" className="w-full" pendingText="Recording…" confirm="Record this payment?">Record payment</SubmitButton>
+        <SubmitButton
+          variant="success" className="w-full" pendingText="Recording…" confirm="Record this payment?"
+          onBeforeArm={() => {
+            const d = validateRows(deductions, "deduction");
+            const a = validateRows(additions, "additional amount");
+            setDeductions(() => d.rows);
+            setAdditions(() => a.rows);
+            return d.ok && a.ok;
+          }}
+        >
+          Record payment
+        </SubmitButton>
       </form>
     </Card>
   );

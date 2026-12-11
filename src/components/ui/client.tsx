@@ -52,6 +52,7 @@ export function SubmitButton({
   size = "md",
   className,
   confirm,
+  onBeforeArm,
   active,
   ...props
 }: ComponentProps<"button"> & {
@@ -60,6 +61,14 @@ export function SubmitButton({
   size?: "sm" | "md" | "lg";
   /** When set, the first click asks for confirmation inline before submitting. */
   confirm?: string;
+  /**
+   * Runs synchronously on the first click of a `confirm` button, before the confirmation
+   * popup opens. Return false to block it — e.g. to run custom validation and show an inline
+   * error message instead of letting the native "Please fill out this field" tooltip fire
+   * later on the hidden Confirm submit (which only happens after the user has already
+   * committed to confirming).
+   */
+  onBeforeArm?: () => boolean;
   /**
    * When a form has multiple submit buttons, `useFormStatus` reports `pending`
    * for all of them at once. Pass `active={false}` on the buttons that were NOT
@@ -100,6 +109,7 @@ export function SubmitButton({
         className={cls}
         disabled={props.disabled}
         onClick={() => {
+          if (onBeforeArm && !onBeforeArm()) return;
           // The portal below renders outside the <form>'s DOM subtree, so the Confirm button
           // can't submit it via ancestry — give the form a stable id and reference it with
           // `form={id}`, which keeps it a real native submitter (formAction overrides included).
