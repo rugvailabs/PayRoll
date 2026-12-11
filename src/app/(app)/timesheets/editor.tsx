@@ -276,7 +276,7 @@ export function TimesheetEditor({
               <label className="flex cursor-pointer flex-col items-center gap-1 rounded-lg border-2 border-dashed border-slate-300 px-4 py-6 text-center text-sm text-slate-500 hover:border-brand-300 hover:bg-brand-50/40">
                 <Upload size={20} className="text-slate-400" />
                 <span>Choose a PDF or image file</span>
-                <span className="text-xs">Max 10 MB</span>
+                <span className="text-xs">Max 3 MB</span>
                 <input type="file" name="file" className="mt-2 text-xs" accept=".pdf,.png,.jpg,.jpeg" required />
               </label>
               <SubmitButton variant="secondary" className="w-full" pendingText="Uploading…">Upload file</SubmitButton>

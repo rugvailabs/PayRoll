@@ -18,7 +18,10 @@ const s3 = new S3Client({
   },
 });
 
-export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+// Free-tier object storage is limited (1GB on Supabase's free plan) and a timesheet attachment is
+// just a scanned/photographed sheet, which realistically never needs more than a couple MB — capped
+// low so a handful of oversized uploads can't eat meaningfully into that quota.
+export const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 const ALLOWED: Record<string, string> = {
   "application/pdf": ".pdf",
   "image/png": ".png",
@@ -42,7 +45,7 @@ async function matchesMagicBytes(file: File, mimeType: string): Promise<boolean>
 
 export async function validateUpload(file: File): Promise<string | null> {
   if (!file || file.size === 0) return "Choose a file to upload.";
-  if (file.size > MAX_UPLOAD_BYTES) return "File is larger than 10 MB.";
+  if (file.size > MAX_UPLOAD_BYTES) return "File is larger than 3 MB.";
   if (!ALLOWED[file.type]) return "Allowed file types: PDF, PNG, JPG.";
   if (!(await matchesMagicBytes(file, file.type))) return "This file's contents don't match a PDF, PNG, or JPG — it may be mislabeled or corrupted.";
   return null;
