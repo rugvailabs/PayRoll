@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { CheckCircle2, ShieldCheck } from "lucide-react";
 import { APP_NAME, APP_TAGLINE } from "@/lib/brand";
 
@@ -74,6 +75,9 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
 
         <p className="relative flex items-center gap-2 text-xs text-slate-500">
           <ShieldCheck size={14} /> Each organization&apos;s data is isolated and encrypted in transit. © {new Date().getFullYear()} {APP_NAME}
+          <Link href="/help" className="ml-auto font-medium text-slate-300 hover:text-white hover:underline">
+            User guide
+          </Link>
         </p>
       </div>
 
@@ -85,6 +89,9 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         <div className="flex flex-1 items-center justify-center px-6 py-12">
           <div className="w-full max-w-[400px]">{children}</div>
         </div>
+        <p className="px-6 pb-6 text-center text-xs text-slate-400">
+          Need help? <Link href="/help" className="font-medium text-brand-600 hover:underline">Read the user guide</Link>
+        </p>
       </div>
     </div>
   );
