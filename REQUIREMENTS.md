@@ -14,13 +14,13 @@ employees and client approvers.
 
 ## 2. Actors / Roles
 
-| Role | Kind of account | Summary |
-|---|---|---|
-| **Admin** | Staff | Full access to every feature, including organization settings, staff logins and subscription billing. |
-| **Manager** | Staff | Employees, clients, placements, and timesheet approval. No invoicing/payments, no settings. |
-| **Accountant** | Staff | Invoices, payments, and accounting/reporting. Read-only on employees/clients. No timesheet approval, no settings. |
-| **Employee** | Portal user | Views their own profile, submits their own timesheets, sees their own notifications. No access to other employees' data. |
-| **Client** | Portal user | Views only their own company's consultants, timesheets, invoices and payment history. Optionally approves timesheets online. |
+| Role | Summary |
+|---|---|
+| **Admin** | Full access to every feature: organization settings, logins, employees, clients, placements, timesheet approval, invoicing, payments, and subscription billing. |
+| **Employee** | Portal user. Views their own profile, submits their own timesheets, sees their own notifications. No access to other employees' data. |
+| **Client** | Portal user. Views only their own company's consultants, timesheets, invoices and payment history. Optionally approves timesheets online. |
+
+Only these three roles are currently provisioned for this organization.
 
 Permissions are enforced centrally (`src/lib/auth.ts`, `can(role, permission)`), not per-page, so a
 new page automatically inherits the same role restrictions as the rest of the app.
@@ -37,9 +37,9 @@ each other's data under any circumstance.
   tabs; the correct tab must be selected for the account type being signed into.
 - FR-1.2 If the same email address is used for accounts in more than one organization, the user must
   additionally supply that organization's **company code** to disambiguate.
-- FR-1.3 Staff and employee accounts are never self-registered by the account holder (except the
-  very first Admin, via **Create an account** / `/signup`, which creates a new organization).
-  Employee and client-portal logins are created by an administrator, who chooses to deliver
+- FR-1.3 Only the very first Admin self-registers, via **Create an account** / `/signup`, which
+  creates a new organization. Every other login — additional admins, employees, and client-portal
+  users — is created by an existing admin, who chooses to deliver
   credentials either as a **set-password email link** (default, expires after 7 days) or as a
   **temporary password** (emailed or shown once for the admin to share manually; the user must
   change it on first sign-in).
@@ -62,13 +62,13 @@ each other's data under any circumstance.
   invoice's due date (negative = before due, 0 = on due date, positive = days overdue), and can
   disable reminders organization-wide.
 - FR-2.4 Admins maintain lookup lists: **Departments** and **Job titles**, used on employee records.
-- FR-2.5 Admins manage staff logins (Admin / Manager / Accountant): invite, change role, deactivate /
-  reactivate, reset to a temporary password. Employee and client logins are managed from their own
-  profile pages instead, not from Settings.
+- FR-2.5 Admins manage other Admin logins: invite, deactivate / reactivate, reset to a temporary
+  password. Employee and client logins are managed from their own profile pages instead, not from
+  Settings.
 
 ### 3.3 Employee Management
 
-- FR-3.1 Staff with `employees.manage` can create and edit employee records: personal details,
+- FR-3.1 Admins can create and edit employee records: personal details,
   contact info, employment details (job title, department, employment type, classification, work
   authorization, category, reporting manager, date of joining), pay details (pay type, default pay
   rate, partial bank details), and status (Active / Inactive / Terminated).
@@ -82,15 +82,14 @@ each other's data under any circumstance.
   administrator. This is enforced server-side as well as in the UI.
 - FR-3.5 When an administrator edits an employee's profile, the affected employee is notified
   (in-app + email) of what changed, if they have a linked login.
-- FR-3.6 Staff with `employees.view` only may view, not edit, employee records.
 
 ### 3.4 Client Management
 
-- FR-4.1 Staff with `clients.manage` create and edit client companies: billing contact and email
-  (plus optional CC list), payment terms, invoice frequency, and reminder settings.
+- FR-4.1 Admins create and edit client companies: billing contact and email (plus optional CC list),
+  payment terms, invoice frequency, and reminder settings.
 - FR-4.2 Each client has a **Client portal approval** toggle: when on, the client's own portal users
-  approve/reject submitted timesheets online; when off, only internal staff approve, and the client
-  portal is read-only for timesheets.
+  approve/reject submitted timesheets online; when off, only an internal admin approves, and the
+  client portal is read-only for timesheets.
 - FR-4.3 Client-portal logins are created from the client record, the same invite/temporary-password
   mechanism as employees.
 - FR-4.4 A client can be marked Inactive, which also disables its portal users' access.
@@ -111,7 +110,7 @@ each other's data under any circumstance.
 - FR-6.1 A timesheet covers one placement's billing period (per its configured frequency) and moves
   through the statuses **Draft → Submitted → Approved**, or **Submitted → Rejected** (sent back to
   the employee for correction, who then resubmits).
-- FR-6.2 For each day in the period, the employee (or staff, entering on their behalf) records a
+- FR-6.2 For each day in the period, the employee (or an admin, entering on their behalf) records a
   **type** — Worked, Paid leave, or Unpaid leave — and hours. Weekend days default to Worked-only and
   the type selector is disabled unless a leave type is already recorded on that day, since weekends
   are not normally scheduled.
@@ -131,7 +130,7 @@ each other's data under any circumstance.
   submission.
 - FR-6.9 Approving a timesheet does not overwrite its original **Submitted** timestamp if one already
   exists (e.g. re-approving after a reopen).
-- FR-6.10 Staff may approve multiple submitted timesheets at once (bulk approve), and may reopen an
+- FR-6.10 Admins may approve multiple submitted timesheets at once (bulk approve), and may reopen an
   approved timesheet back to Draft as long as it has not yet been invoiced.
 - FR-6.11 An employee may withdraw their own still-pending (Submitted) timesheet back to Draft to
   make further changes before anyone reviews it.
@@ -139,7 +138,7 @@ each other's data under any circumstance.
 
 ### 3.7 Invoicing
 
-- FR-7.1 Staff with `invoices.manage` raise an invoice from one or more approved, not-yet-invoiced
+- FR-7.1 Admins raise an invoice from one or more approved, not-yet-invoiced
   timesheets for a single client; line amounts are bill rate × hours (overtime at its own rate).
 - FR-7.2 An invoice moves through **Draft → Sent → (Partial/Paid/Settled) → Void**; sending emails
   the client the invoice PDF.
@@ -147,12 +146,11 @@ each other's data under any circumstance.
   overdue reminders without voiding it (e.g. while a dispute is resolved).
 - FR-7.4 A timesheet already on an invoice can be **revoked** back off it (e.g. a client disputes the
   hours), with an optional note to the employee.
-- FR-7.5 Voiding an invoice requires confirmation and is only available to users who can void (same
-  permission gate as managing invoices).
+- FR-7.5 Voiding an invoice requires confirmation.
 
 ### 3.8 Payments & Adjustments
 
-- FR-8.1 Staff with `payments.manage` record a payment against an open invoice: amount, date, method
+- FR-8.1 Admins record a payment against an open invoice: amount, date, method
   (ACH/Wire/Check/Card/Other), and an optional reference.
 - FR-8.2 If the amount doesn't exactly match the remaining balance, the difference must be explained
   with one or more **deductions** (e.g. a fee that settles the balance without cash being received)
@@ -176,7 +174,7 @@ each other's data under any circumstance.
 
 ### 3.9 Accounting / Receivables
 
-- FR-9.1 Staff with `payments.manage` see receivables aging (current / 1–30 / 31–60 / 61–90 / 90+
+- FR-9.1 Admins see receivables aging (current / 1–30 / 31–60 / 61–90 / 90+
   days) by client and by candidate, and a full transaction history including reversed/corrected
   payments.
 - FR-9.2 Aging data and the invoice/payment lists can be exported (Excel / PDF ZIP where applicable).
@@ -184,11 +182,11 @@ each other's data under any circumstance.
 ### 3.10 Notifications & Email
 
 - FR-10.1 In-app notifications (bell icon, with unread badge) and email are both sent for key events:
-  account created/invited, timesheet due reminder, timesheet submitted/resubmitted (to
-  admins/managers), timesheet approved/rejected (to the employee), profile edited by an admin (to the
-  employee), invoice sent, payment reminders and overdue summaries, and payment received.
+  account created/invited, timesheet due reminder, timesheet submitted/resubmitted (to admins),
+  timesheet approved/rejected (to the employee), profile edited by an admin (to the employee),
+  invoice sent, payment reminders and overdue summaries, and payment received.
 - FR-10.2 Without SMTP configured, outbound email is **logged** to the in-app **Email Outbox**
-  (visible to staff) instead of being delivered, so the exact content of every email sent is always
+  (visible to admins) instead of being delivered, so the exact content of every email sent is always
   inspectable.
 - FR-10.3 Overdue-reminder emails run on the schedule configured in Settings (§3.2) and are sent at
   most once per offset per invoice.
@@ -199,8 +197,8 @@ each other's data under any circumstance.
   rates), timesheets (with attached files), invoices (with PDF download), running balance, and
   payment history including any deductions/additional amounts recorded against their payments.
 - FR-11.2 If the client's **portal approval** setting is on, the portal user reviews and
-  approves/rejects submitted timesheets directly, with the same rejection-requires-a-note rule as
-  internal staff; if off, timesheets are view-only for them.
+  approves/rejects submitted timesheets directly, with the same rejection-requires-a-note rule as an
+  internal admin; if off, timesheets are view-only for them.
 
 ### 3.12 Subscription Billing (SaaS, Admin only)
 
@@ -241,7 +239,7 @@ each other's data under any circumstance.
 
 See `prisma/schema.prisma` for the authoritative, field-level definition. Top-level entities:
 
-`Organization` → `User` (staff/employee/client login), `Employee`, `Client`, `Placement`
+`Organization` → `User` (admin/employee/client login), `Employee`, `Client`, `Placement`
 (employee × client with rates), `Timesheet` → `TimesheetEntry` (per day) + `Attachment`, `Invoice` →
 `InvoiceLine`, `Payment` → `PaymentAdjustment` (deduction/additional), `VerificationCode` (payment
 step-up OTP), `Notification`, `EmailLog`, `AuditLog`, `Department`, `JobTitle`.
