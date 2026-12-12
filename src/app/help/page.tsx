@@ -109,8 +109,8 @@ export default function HelpPage() {
           <div className="min-w-0">
             <Section id="getting-started" title="Signing in">
               <p>
-                PayFlow has three kinds of accounts — <b>admin/staff</b>, <b>employee</b>, and <b>client</b> — and
-                everyone signs in on the same page, with a tab at the top to pick which kind of account you have.
+                Everyone signs in on the same page, with a tab at the top to pick <b>Admin</b> or <b>Employee</b>
+                depending on your account type.
               </p>
 
               <SubHeading>Admin, Manager or Accountant (staff)</SubHeading>
@@ -125,12 +125,6 @@ export default function HelpPage() {
                 Use the <b>Employee</b> tab. Employees don&apos;t sign up themselves — your administrator creates your
                 login and emails you an invite with a link to set your password. If you haven&apos;t received one,
                 ask your administrator to resend it.
-              </p>
-
-              <SubHeading>Client (approver at a client company)</SubHeading>
-              <p>
-                Your staffing agency&apos;s administrator sets up your client-portal login and emails you an invite,
-                the same way as for employees. Use the link in that email to set your password and sign in.
               </p>
 
               <SubHeading>Forgot your password, or more than one company?</SubHeading>
